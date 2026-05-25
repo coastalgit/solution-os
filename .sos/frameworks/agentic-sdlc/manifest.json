@@ -1,0 +1,32 @@
+{
+  "id": "agentic-sdlc",
+  "name": "Agentic SDLC",
+  "version": "0.1.0",
+  "schema_version": 1,
+  "enabled": false,
+  "offer_policy": "prompt-once-for-coding-projects",
+  "loop": [
+    "Plan",
+    "Implement",
+    "Verify & Review",
+    "Capture"
+  ],
+  "nested_detail": {
+    "Plan": [
+      "Inspect",
+      "Plan",
+      "Prove"
+    ],
+    "Implement": [
+      "Implement"
+    ],
+    "Verify & Review": [
+      "Verify",
+      "Review"
+    ],
+    "Capture": [
+      "Capture"
+    ]
+  },
+  "base_note": ".sos/frameworks/agentic-sdlc/README.md"
+}

@@ -1,9 +1,11 @@
 {
-  "sos_version": "0.1.19",
-  "template_version": "0.1.19",
+  "sos_version": "0.2.0",
+  "template_version": "0.2.0",
+  "compatibility_role": "claude-surface",
+  "canonical_metadata": ".sos/sos.json",
   "node": {
     "name": "",
-    "kind": "solution",
+    "kind": "project",
     "visibility": "private"
   },
   "parent": {
@@ -13,8 +15,40 @@
     "read_upward": false,
     "publish_upward": "none"
   },
+  "repo_relationships": {
+    "role": "product",
+    "solution_repo": {
+      "name": "",
+      "remote": "",
+      "local_path": "",
+      "visibility": "private"
+    },
+    "products": [],
+    "bridges": []
+  },
+  "mission_control": {
+    "enabled": false,
+    "session_name": "",
+    "controller": {
+      "agent": "",
+      "thread": "",
+      "workspace": ""
+    },
+    "solution_repo": "",
+    "product_repos": [],
+    "accepted_segments": [],
+    "proposed_appraisals": [],
+    "allocations": [],
+    "shared_terms": [],
+    "handoff": {
+      "status": "",
+      "updated_at": "",
+      "notes": ""
+    }
+  },
   "vault": {
-    "enabled": true,
+    "enabled": false,
+    "default_install": false,
     "triage_path": "vault/triage",
     "wiki_path": "vault/wiki",
     "archive_path": "vault/archive",

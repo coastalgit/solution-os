@@ -17,8 +17,8 @@ Requirements extracted from `source-ledger.md`.
 | REQ-003 | SOS nodes must be hierarchical and know their node kind and parent relationship. | SRC-002, SRC-024 | active |
 | REQ-004 | `.claude` is the active control-plane home for v0.1 because it aligns with Claude Code behavior and prior Workspacer usage. | SRC-004 | active |
 | REQ-005 | SOS system material must be separated under `.claude/sos/` to avoid ambiguity with active context files. | SRC-010, SRC-011 | active |
-| REQ-006 | Every SOS node must have a `vault/` KB. | SRC-007 | active |
-| REQ-007 | The vault lifecycle must use `triage`, `wiki`, `archive`, and `outbox`. | SRC-008, SRC-009 | active |
+| REQ-006 | Applied project SOS nodes must install a lightweight default structure: `.sos/`, `docs/projecting/`, and `specs/`. | SRC-056 | active |
+| REQ-007 | `vault/` is an optional knowledge lifecycle add-on for applied projects, not a default install folder. If adopted, its lifecycle uses `triage`, `wiki`, `archive`, and `outbox`. | SRC-007, SRC-008, SRC-009, SRC-056 | active |
 | REQ-008 | Active node files must define their own purpose and authority clearly. | SRC-014 | active |
 | REQ-009 | `STONE.md` must explicitly define STONE as "carved in stone" and high-authority. | SRC-014 | active |
 | REQ-010 | Local tools inventory and SOS tool preference policy must remain separate. | SRC-015 | active |
@@ -32,9 +32,9 @@ Requirements extracted from `source-ledger.md`.
 | REQ-018 | Context transfer must be source-backed and traceable, not a single derived summary. | SRC-026 | active |
 | REQ-019 | SOS wording and visible filenames must avoid sensitive personal labels. | SRC-027 | active |
 | REQ-020 | SOS should support future agentic work automation with solution/project leads, async work, notifications, and human gates. | SRC-028, SRC-029 | active |
-| REQ-021 | SOS must standardize documentation/output generation and capture external outputs back into vault/outbox/wiki. | SRC-030 | active |
+| REQ-021 | SOS must standardize documentation/output generation and route outputs to the adopted project surface: `docs/projecting/` by default, or vault/outbox/wiki when the vault add-on is adopted. | SRC-030, SRC-056 | active |
 | REQ-022 | v0.1 must include a preview-first local init helper that skips existing files unless explicitly forced. | SRC-031 | active |
-| REQ-023 | v0.1 must include a read-only summary helper that reports node metadata, vault counts, and missing SOS files. | SRC-032 | active |
+| REQ-023 | SOS status must report node metadata, project-plan counts, optional vault counts, and missing SOS files. | SRC-032, SRC-056 | active |
 | REQ-024 | SOS metadata must record the canonical repository and raw manifest URL for future update checks. | SRC-033 | active |
 | REQ-025 | SOS-owned Markdown context and KB files must always include YAML frontmatter metadata. | SRC-034 | active |
 | REQ-026 | SOS releases must be version-stamped from the beginning in manifest, installed metadata, human-readable version notes, changelog, and git tags. | SRC-035 | active |
@@ -53,6 +53,9 @@ Requirements extracted from `source-ledger.md`.
 | REQ-039 | SOS must provide a guided assistant front door that maps plain-language user intent to existing SOS workflows without bypassing workflow gates. | SRC-053 | active |
 | REQ-040 | SOS help/about must reference a simple local visual aid that shows the SOS agentic operating layer without becoming a source of truth. | SRC-054 | active |
 | REQ-041 | SOS older-node upgrades must be described as append-only, no-loss opportunities unless a separate repair/replacement path is explicitly approved. | SRC-055 | active |
+| REQ-042 | Backlog.md is solution-level planning for SolutionOS by default; applied projects only adopt a local task adapter by explicit decision. | SRC-056 | active |
+| REQ-043 | SOS must support solution-control repo plus product subproject bridge mode, including metadata for repo roles and agent reporting rules for bridge work. | SRC-057 | active |
+| REQ-044 | SOS must support a Mission Control operating model for complex multi-agent, multi-branch, multi-worktree, product-issue, or solution/product bridge work, including report-only-first guidance, metadata, checklists, and audit/status visibility for source-of-truth issue gaps. | SRC-058 | active |
 
 ## Non-Requirements For v0.1
 
@@ -65,3 +68,5 @@ Requirements extracted from `source-ledger.md`.
 | NREQ-005 | Separate `sos:upgrade` command | Update behavior can be included in init/summary/audit for now. |
 | NREQ-006 | Automatic migration without questions | Existing projects need opt-in/opt-out choices before moving or rewriting material. |
 | NREQ-007 | Separate archive history folder | Archive intent is expressed through manifest metadata under `vault/archive/`, not a second history directory. |
+| NREQ-008 | Project-level Backlog.md by default | Applied projects use the generic SOS structure unless they explicitly adopt a local task adapter. |
+| NREQ-009 | Separate Mission Control command in this issue | Issue #11 activates Mission Control through metadata and framework docs; a dedicated command can be added later. |

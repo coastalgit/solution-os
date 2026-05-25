@@ -96,6 +96,113 @@ Adapters and routers must satisfy this contract:
 - remote repository URL if configured
 - remote manifest URL if configured
 - default remote branch if configured
+- repository relationships for solution-control/product/bridge work if configured
+- Mission Control state if configured
+
+## Repository Relationships And Bridge Mode
+
+`repo_relationships.role` may be:
+
+- `solution-control` - private repo that owns R&D, evidence, stakeholder context, legacy references, planning, and issue discovery.
+- `product` - shareable product/code repo.
+- `bridge` - temporary working state where product issues exist in the product repo while implementation happens elsewhere.
+
+`repo_relationships.products[]` is the first-class product registry. Each product record should include:
+
+- `id`
+- `name`
+- `remote`
+- `local_path`
+- `visibility`
+- `product_subdir` when product code lives inside the solution repo
+- `issue_tracker_repo`
+
+`repo_relationships.bridges[]` records per-bridge work. Each bridge record should include:
+
+- `id`
+- `product_id`
+- `segment`
+- `workstreams`
+- `product_issue.repo`
+- `product_issue.number` or `product_issue.url`
+- `product_issue.visibility`
+- `implementation.repo_role`
+- `implementation.repo`
+- `implementation.branch`
+- `implementation.product_subdir`
+- `promotion.target_repo`
+- `promotion.target_branch` or `promotion.target_pr`
+- `promotion.status`
+- `private_context_exclusions`
+- `scrub_gate.required`
+- `scrub_gate.status`
+
+Bridge metadata must not contain PATs, credentials, tokens, or secret-bearing remote URLs.
+
+Product repos must ignore or exclude `local-agent-state/`. Agents must not inspect `local-agent-state/` during product-repo work.
+
+Before product PR or push from bridge work, agents must run the private-context scrub gate: verify no `local-agent-state/`, private solution paths, raw evidence, credentials, or solution-only legacy folders have crossed into product files, docs, specs, commits, or generated output.
+
+## Mission Control
+
+Mission Control is the preferred SOS operating model when work spans multiple agents, branches, worktrees, product issues, or solution/product repo boundaries.
+
+`mission_control.enabled` activates the framework. When enabled, metadata should include:
+
+- `session_name`
+- `controller.agent` or `controller.thread`
+- `solution_repo` when a private solution/control repo is involved
+- `product_repos[]` when product repos are involved
+- `accepted_segments[]`
+- `proposed_appraisals[]`
+- `allocations[]`
+- `shared_terms[]`
+- `handoff.status`
+- `handoff.updated_at`
+
+The default flow is report-only appraisal first, Mission Control segment decision second, product issue creation/confirmation third, branch/worktree allocation fourth, assigned issue pickup fifth, and status report back sixth.
+
+Specialist agents must not create issues, branches, worktrees, PRs, commits, planning docs, or implementation files unless the accepted segment/allocation explicitly allows it.
+
+Accepted segment records should include:
+
+- `id`
+- `name`
+- `status`
+- `routing_unit.number` where applicable
+- `routing_unit.name` where applicable
+- `product_issue.repo`
+- `product_issue.number` or `product_issue.url` when visible product work is controlled by GitHub issue
+- `owner`
+- `dependencies`
+- `non_ownership`
+
+Proposed appraisal records should include:
+
+- `id`
+- `agent`
+- `segment`
+- `status`
+
+Allocation records should include:
+
+- `segment_id`
+- `repo_role`
+- `branch` or `worktree`
+- `product_issue.repo`
+- `product_issue.number` or `product_issue.url` when product work is issue-controlled
+- `promotion.status`
+- `private_context_exclusions`
+- `allowed_actions`
+- `verification_status`
+
+Mission Control metadata must not contain PATs, credentials, tokens, or secret-bearing remote URLs.
+
+When Mission Control coordinates bridge-mode work, `mission_control.allocations[]` and `repo_relationships.bridges[]` should point to the same product issue, branch/worktree, promotion target, and private-context exclusions.
+
+`/sos:audit` SHOULD surface active Mission Control state, accepted segment count, unresolved appraisal count, allocation count, missing required active-session metadata, possible secrets, and bridge/private-context boundary problems.
+
+`/sos:audit` SHOULD surface source-of-truth issue gaps when accepted segments do not have product issue visibility or an explicit reason no product issue applies.
 
 ## Version And Install Safety
 

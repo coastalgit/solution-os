@@ -48,6 +48,35 @@ If `/sos:*` entries do not appear immediately after install/update, restart or r
 | `/sos:session-close` | Close a substantial session by updating state, questions, and next action. | Updates with approval if needed. |
 | `/sos:spec` | Create a guided draft feature spec pack from a local idea or existing GitHub issue. | Guided write. Creates `specs/<id-slug>/spec.md`; no plan/tasks/contracts in v1. |
 
+## Bridge Mode
+
+Bridge mode is activated by editing `.sos/sos.json`:
+
+- set `repo_relationships.role` to `solution-control`, `product`, or `bridge`
+- add product repo records to `repo_relationships.products[]`
+- add active bridge records to `repo_relationships.bridges[]`
+
+There is no separate write command yet. Use `.sos/frameworks/bridge-mode/README.md` as the manual runbook and checklist.
+
+Agents must read the bridge-mode README when bridge records exist, when the user mentions bridge mode, or when work spans a private solution repo and a product repo. Do not load it for ordinary single-repo work.
+
+## Mission Control
+
+Mission Control is activated by editing `.sos/sos.json`:
+
+- set `mission_control.enabled` to `true`
+- set `mission_control.session_name`
+- record the controlling agent/session under `mission_control.controller`
+- record accepted segments, proposed appraisals, branch/worktree allocations, shared terms, and handoff status as work proceeds
+
+There is no separate write command yet. Use `.sos/frameworks/mission-control/README.md` as the manual operating model and checklist.
+
+Agents must read the Mission Control README when `mission_control.enabled` is true, when the user mentions Mission Control, or when work spans multiple agents, branches, worktrees, product issues, or solution/product repo boundaries.
+
+The safe default flow is report-only appraisal, Mission Control segment decision, product issue creation/confirmation, branch/worktree allocation, issue pickup, then status report back.
+
+Specialist agents must not create issues, branches, worktrees, PRs, commits, planning docs, or implementation files unless the accepted segment/allocation explicitly allows it.
+
 ## Update Behavior
 
 No separate upgrade command is required for v0.1.

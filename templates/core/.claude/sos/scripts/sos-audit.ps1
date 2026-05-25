@@ -64,6 +64,25 @@ function Test-ContentReference {
     return $false
 }
 
+function Get-PropertyValue {
+    param(
+        [object]$Object,
+        [string]$Name,
+        [object]$Default = ''
+    )
+
+    if ($null -eq $Object) {
+        return $Default
+    }
+
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) {
+        return $Default
+    }
+
+    return $property.Value
+}
+
 function Compare-SosVersion {
     param(
         [string]$Left,
@@ -466,6 +485,226 @@ function Get-LooseArchiveCandidates {
     return @($findings | Sort-Object -Unique | Select-Object -First 25)
 }
 
+function Test-Gitignored {
+    param([string]$RelativePath)
+
+    $gitignore = Join-Path $targetFullPath '.gitignore'
+    if (!(Test-Path -LiteralPath $gitignore)) {
+        return $false
+    }
+
+    $content = Get-Content -Raw -LiteralPath $gitignore
+    $escaped = [Regex]::Escape($RelativePath)
+    return $content -match "(?m)^\s*/?$escaped/?\s*$"
+}
+
+function Test-SecretLikeValue {
+    param([object]$Value)
+
+    if ($null -eq $Value -or !($Value -is [string])) {
+        return $false
+    }
+
+    return ($Value -match '(ghp_|github_pat_|glpat-|xox[baprs]-|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})' -or
+        $Value -match 'https?://[^/\s]+:[^@\s]+@')
+}
+
+function Get-BridgeModeIssues {
+    param([object]$Metadata)
+
+    $findings = New-Object System.Collections.Generic.List[string]
+    $relationships = Get-PropertyValue $Metadata 'repo_relationships' $null
+    if ($null -eq $relationships) {
+        return @()
+    }
+
+    $role = Get-PropertyValue $relationships 'role' ''
+    if (@('', 'solution-control', 'product', 'bridge') -notcontains $role) {
+        $findings.Add("repo_relationships.role has invalid value `"$role`"")
+    }
+
+    $products = @(Get-PropertyValue $relationships 'products' @())
+    $productIds = New-Object System.Collections.Generic.HashSet[string]
+    for ($index = 0; $index -lt $products.Count; $index++) {
+        $product = $products[$index]
+        $prefix = "repo_relationships.products[$index]"
+        $id = Get-PropertyValue $product 'id' ''
+        if ([string]::IsNullOrWhiteSpace($id)) { $findings.Add("$prefix.id is required") } else { [void]$productIds.Add($id) }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $product 'name' ''))) { $findings.Add("$prefix.name is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $product 'remote' '')) -and [string]::IsNullOrWhiteSpace((Get-PropertyValue $product 'local_path' ''))) { $findings.Add("$prefix must include remote or local_path") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $product 'issue_tracker_repo' ''))) { $findings.Add("$prefix.issue_tracker_repo is required") }
+        foreach ($field in @('remote', 'local_path')) {
+            if (Test-SecretLikeValue (Get-PropertyValue $product $field '')) { $findings.Add("$prefix.$field contains possible secret/token") }
+        }
+    }
+
+    $bridges = @(Get-PropertyValue $relationships 'bridges' @())
+    for ($index = 0; $index -lt $bridges.Count; $index++) {
+        $bridge = $bridges[$index]
+        $prefix = "repo_relationships.bridges[$index]"
+        $productId = Get-PropertyValue $bridge 'product_id' ''
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $bridge 'id' ''))) { $findings.Add("$prefix.id is required") }
+        if ([string]::IsNullOrWhiteSpace($productId)) { $findings.Add("$prefix.product_id is required") } elseif ($productIds.Count -gt 0 -and !$productIds.Contains($productId)) { $findings.Add("$prefix.product_id `"$productId`" is not registered in products[]") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $bridge 'segment' ''))) { $findings.Add("$prefix.segment is required") }
+        if (@(Get-PropertyValue $bridge 'workstreams' @()).Count -eq 0) { $findings.Add("$prefix.workstreams must include at least one workstream") }
+        $productIssue = Get-PropertyValue $bridge 'product_issue' $null
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $productIssue 'repo' ''))) { $findings.Add("$prefix.product_issue.repo is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $productIssue 'number' '')) -and [string]::IsNullOrWhiteSpace((Get-PropertyValue $productIssue 'url' ''))) { $findings.Add("$prefix.product_issue.number or .url is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $productIssue 'visibility' ''))) { $findings.Add("$prefix.product_issue.visibility is required") }
+        $implementation = Get-PropertyValue $bridge 'implementation' $null
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $implementation 'repo_role' ''))) { $findings.Add("$prefix.implementation.repo_role is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $implementation 'branch' ''))) { $findings.Add("$prefix.implementation.branch is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $implementation 'product_subdir' ''))) { $findings.Add("$prefix.implementation.product_subdir is required") }
+        $promotion = Get-PropertyValue $bridge 'promotion' $null
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $promotion 'target_repo' ''))) { $findings.Add("$prefix.promotion.target_repo is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $promotion 'target_branch' '')) -and [string]::IsNullOrWhiteSpace((Get-PropertyValue $promotion 'target_pr' ''))) { $findings.Add("$prefix.promotion.target_branch or .target_pr is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $promotion 'status' ''))) { $findings.Add("$prefix.promotion.status is required") }
+        $exclusions = @(Get-PropertyValue $bridge 'private_context_exclusions' @())
+        if ($exclusions.Count -eq 0) { $findings.Add("$prefix.private_context_exclusions is required") }
+        if (@($exclusions | Where-Object { $_ -match 'agent|local|private' }).Count -eq 0) { $findings.Add("$prefix.private_context_exclusions must include local agent-state/private-context paths") }
+        $scrubGate = Get-PropertyValue $bridge 'scrub_gate' $null
+        if ((Get-PropertyValue $scrubGate 'required' $false) -ne $true) { $findings.Add("$prefix.scrub_gate.required must be true") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $scrubGate 'status' ''))) { $findings.Add("$prefix.scrub_gate.status is required") }
+    }
+
+    if (($role -eq 'product' -or $role -eq 'bridge') -and (Test-Path -LiteralPath (Join-Path $targetFullPath 'local-agent-state')) -and !(Test-Gitignored 'local-agent-state')) {
+        $findings.Add('product/bridge repo has local agent-state but it is not ignored or excluded')
+    }
+
+    return @($findings | Sort-Object)
+}
+
+function Get-UnresolvedMissionControlAppraisals {
+    param([object]$Mission)
+
+    $completed = @('accepted', 'rejected', 'merged', 'split', 'parked')
+    return @(
+        @(Get-PropertyValue $Mission 'proposed_appraisals' @()) |
+            Where-Object { $completed -notcontains ((Get-PropertyValue $_ 'status' '').ToString().ToLowerInvariant()) }
+    )
+}
+
+function Get-MissionControlSourceOfTruthIssueGaps {
+    param([object]$Mission)
+
+    return @(
+        @(Get-PropertyValue $Mission 'accepted_segments' @()) |
+            Where-Object {
+                $productIssue = Get-PropertyValue $_ 'product_issue' $null
+                $notApplicable = (Get-PropertyValue $_ 'source_of_truth_issue_not_applicable' $false) -eq $true
+                $null -eq $productIssue -and !$notApplicable
+            }
+    )
+}
+
+function Get-MissionControlIssues {
+    param([object]$Metadata)
+
+    $findings = New-Object System.Collections.Generic.List[string]
+    $mission = Get-PropertyValue $Metadata 'mission_control' $null
+    if ($null -eq $mission) {
+        return @()
+    }
+
+    foreach ($field in @('session_name', 'solution_repo')) {
+        if (Test-SecretLikeValue (Get-PropertyValue $mission $field '')) { $findings.Add("mission_control.$field contains possible secret/token") }
+    }
+
+    $arrayFields = @('product_repos', 'accepted_segments', 'proposed_appraisals', 'allocations', 'shared_terms')
+    foreach ($field in $arrayFields) {
+        $value = Get-PropertyValue $mission $field @()
+        if ($null -ne $value -and !($value -is [System.Array]) -and !($value -is [System.Collections.IEnumerable])) {
+            $findings.Add("mission_control.$field must be an array")
+        }
+    }
+
+    $enabled = (Get-PropertyValue $mission 'enabled' $false) -eq $true
+    if ($enabled) {
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $mission 'session_name' ''))) { $findings.Add('mission_control.session_name is required when enabled') }
+        $controller = Get-PropertyValue $mission 'controller' $null
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $controller 'agent' '')) -and [string]::IsNullOrWhiteSpace((Get-PropertyValue $controller 'thread' ''))) { $findings.Add('mission_control.controller.agent or .thread is required when enabled') }
+        $handoff = Get-PropertyValue $mission 'handoff' $null
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $handoff 'status' ''))) { $findings.Add('mission_control.handoff.status is required when enabled') }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $handoff 'updated_at' ''))) { $findings.Add('mission_control.handoff.updated_at is required when enabled') }
+
+        $relationships = Get-PropertyValue $Metadata 'repo_relationships' $null
+        $relationshipProductCount = @(Get-PropertyValue $relationships 'products' @()).Count + @(Get-PropertyValue $relationships 'bridges' @()).Count
+        if ($relationshipProductCount -gt 0 -and @(Get-PropertyValue $mission 'product_repos' @()).Count -eq 0) {
+            $findings.Add('mission_control.product_repos must record active product repos when repo_relationships has products or bridges')
+        }
+    }
+
+    $productRepos = @(Get-PropertyValue $mission 'product_repos' @())
+    for ($index = 0; $index -lt $productRepos.Count; $index++) {
+        $productRepo = $productRepos[$index]
+        $prefix = "mission_control.product_repos[$index]"
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $productRepo 'id' ''))) { $findings.Add("$prefix.id is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $productRepo 'repo' ''))) { $findings.Add("$prefix.repo is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $productRepo 'visibility' ''))) { $findings.Add("$prefix.visibility is required") }
+    }
+
+    $segments = @(Get-PropertyValue $mission 'accepted_segments' @())
+    for ($index = 0; $index -lt $segments.Count; $index++) {
+        $segment = $segments[$index]
+        $prefix = "mission_control.accepted_segments[$index]"
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $segment 'id' ''))) { $findings.Add("$prefix.id is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $segment 'name' ''))) { $findings.Add("$prefix.name is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $segment 'status' ''))) { $findings.Add("$prefix.status is required") }
+        $routingUnit = Get-PropertyValue $segment 'routing_unit' $null
+        if ($null -eq $routingUnit) { $routingUnit = Get-PropertyValue $segment 'workstream' $null }
+        $routingUnitNotApplicable = (Get-PropertyValue $segment 'routing_unit_not_applicable' $false) -eq $true
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $routingUnit 'number' '')) -and !$routingUnitNotApplicable) { $findings.Add("$prefix.routing_unit.number is required when applicable") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $routingUnit 'name' '')) -and !$routingUnitNotApplicable) { $findings.Add("$prefix.routing_unit.name is required when applicable") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $segment 'owner' ''))) { $findings.Add("$prefix.owner is required") }
+        $productIssue = Get-PropertyValue $segment 'product_issue' $null
+        if ($null -eq $productIssue -and (Get-PropertyValue $segment 'source_of_truth_issue_not_applicable' $false) -ne $true) { $findings.Add("$prefix.product_issue is required or set source_of_truth_issue_not_applicable") }
+    }
+
+    $appraisals = @(Get-PropertyValue $mission 'proposed_appraisals' @())
+    for ($index = 0; $index -lt $appraisals.Count; $index++) {
+        $appraisal = $appraisals[$index]
+        $prefix = "mission_control.proposed_appraisals[$index]"
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $appraisal 'id' ''))) { $findings.Add("$prefix.id is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $appraisal 'agent' ''))) { $findings.Add("$prefix.agent is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $appraisal 'segment' ''))) { $findings.Add("$prefix.segment is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $appraisal 'status' ''))) { $findings.Add("$prefix.status is required") }
+    }
+
+    $allocations = @(Get-PropertyValue $mission 'allocations' @())
+    for ($index = 0; $index -lt $allocations.Count; $index++) {
+        $allocation = $allocations[$index]
+        $prefix = "mission_control.allocations[$index]"
+        $repoRole = Get-PropertyValue $allocation 'repo_role' ''
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $allocation 'segment_id' ''))) { $findings.Add("$prefix.segment_id is required") }
+        if ([string]::IsNullOrWhiteSpace($repoRole)) { $findings.Add("$prefix.repo_role is required") } elseif (@('solution-control', 'product', 'bridge') -notcontains $repoRole) { $findings.Add("$prefix.repo_role has invalid value `"$repoRole`"") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $allocation 'branch' '')) -and [string]::IsNullOrWhiteSpace((Get-PropertyValue $allocation 'worktree' ''))) { $findings.Add("$prefix.branch or .worktree is required") }
+        $promotion = Get-PropertyValue $allocation 'promotion' $null
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $promotion 'status' ''))) { $findings.Add("$prefix.promotion.status is required") }
+        if ([string]::IsNullOrWhiteSpace((Get-PropertyValue $allocation 'verification_status' ''))) { $findings.Add("$prefix.verification_status is required") }
+        if ($null -eq (Get-PropertyValue $allocation 'allowed_actions' $null)) { $findings.Add("$prefix.allowed_actions is required") }
+        $exclusions = @(Get-PropertyValue $allocation 'private_context_exclusions' @())
+        if ($exclusions.Count -eq 0) { $findings.Add("$prefix.private_context_exclusions is required") }
+        if (($repoRole -eq 'product' -or $repoRole -eq 'bridge') -and @($exclusions | Where-Object { $_ -match 'agent|local|private' }).Count -eq 0) { $findings.Add("$prefix.private_context_exclusions must include local agent-state/private-context paths for product or bridge work") }
+    }
+
+    return @($findings | Sort-Object)
+}
+
+$earlyMetadataPath = Join-Path $targetFullPath '.sos\sos.json'
+if (!(Test-Path -LiteralPath $earlyMetadataPath)) {
+    $earlyMetadataPath = Join-Path $targetFullPath '.claude\sos\sos.json'
+}
+$earlyMetadata = $null
+if (Test-Path -LiteralPath $earlyMetadataPath) {
+    try {
+        $earlyMetadata = Get-Content -Raw -LiteralPath $earlyMetadataPath | ConvertFrom-Json
+    }
+    catch {
+        $earlyMetadata = $null
+    }
+}
+$earlyNodeKind = Get-PropertyValue (Get-PropertyValue $earlyMetadata 'node' $null) 'kind' 'project'
+
 $requiredFiles = @(
     'CLAUDE.md',
     'AGENTS.md',
@@ -504,47 +743,61 @@ $requiredFiles = @(
     '.claude\sos\scripts\sos-audit.ps1',
     '.claude\sos\scripts\sos-migrate-assess.ps1',
     '.claude\sos\export\SOS-BUILDER.md',
-    '.claude\sos\export\SOS-INSTALL.md',
-    'vault\triage\_manifest.md',
-    'vault\wiki\_manifest.md',
-    'vault\archive\_manifest.md',
-    'vault\outbox\_manifest.md'
+    '.claude\sos\export\SOS-INSTALL.md'
 )
 
 $requiredDirs = @(
-    'vault\triage',
-    'vault\wiki',
-    'vault\archive',
-    'vault\outbox',
     '.claude\sos',
     '.claude\sos\scripts',
     '.claude\sos\export',
     '.claude\commands\sos'
 )
 
+if ($earlyNodeKind -ne 'solution') {
+    $requiredFiles += @(
+        'docs\projecting\README.md',
+        'docs\projecting\plan.md',
+        'docs\projecting\phases.md',
+        'docs\projecting\workstreams.md',
+        'docs\projecting\status.md',
+        'docs\projecting\risks.md',
+        'specs\README.md',
+        '.sos\frameworks\bridge-mode\README.md',
+        '.sos\frameworks\mission-control\README.md'
+    )
+    $requiredDirs += @(
+        'docs\projecting',
+        'specs',
+        '.sos\frameworks\bridge-mode',
+        '.sos\frameworks\mission-control'
+    )
+}
+
 $missingFiles = @($requiredFiles | Where-Object { !(Test-RelativePath $_) })
 $missingDirs = @($requiredDirs | Where-Object { !(Test-RelativePath $_) })
 
 $pmRequiredReferences = @(
-    '.claude\STONE.md',
-    '.claude\ACTORS.md',
-    '.claude\TOOLS.md',
-    '.claude\WORKFLOW.md',
-    '.claude\sos',
-    '.claude\skills\sos',
-    '.claude\commands\sos',
-    'vault\triage',
-    'vault\wiki',
-    'vault\archive',
-    'vault\outbox'
+    '.sos\context\STONE.md',
+    '.sos\context\ACTORS.md',
+    '.sos\context\TOOLS.md',
+    '.sos\context\WORKFLOW.md',
+    '.claude\sos'
 )
 
-$adapterRequiredReferences = @{
-    'CLAUDE.md' = @('.claude\PM.md')
-    'AGENTS.md' = @('.claude\PM.md', '.claude\sos\COMMANDS.md')
+if ($earlyNodeKind -ne 'solution') {
+    $pmRequiredReferences += @(
+        'docs\projecting',
+        'specs'
+    )
 }
 
-$pmPath = Join-Path $targetFullPath '.claude\PM.md'
+$adapterRequiredReferences = @{
+    'CLAUDE.md' = @('.sos\context\PM.md')
+    'AGENTS.md' = @('.sos\context\PM.md', '.claude\sos\COMMANDS.md')
+}
+
+$canonicalPmPath = if (Test-RelativePath '.sos\context\PM.md') { '.sos\context\PM.md' } else { '.claude\PM.md' }
+$pmPath = Join-Path $targetFullPath $canonicalPmPath
 $pmContent = Get-TextContent $pmPath
 $missingPmReferences = @(
     $pmRequiredReferences |
@@ -570,13 +823,13 @@ foreach ($adapterPath in $adapterRequiredReferences.Keys) {
     $adapterFullPath = Join-Path $targetFullPath $adapterPath
     $adapterContent = Get-TextContent $adapterFullPath
 
-    if (!(Test-ContentReference $adapterContent '.claude\PM.md')) {
-        $unreachableSurfacePaths.Add("$adapterPath -> .claude\PM.md")
+    if (!(Test-ContentReference $adapterContent $canonicalPmPath)) {
+        $unreachableSurfacePaths.Add("$adapterPath -> $canonicalPmPath")
         continue
     }
 
     foreach ($missingPmReference in $missingPmReferences) {
-        $unreachableSurfacePaths.Add("$adapterPath -> .claude\PM.md -> $missingPmReference")
+        $unreachableSurfacePaths.Add("$adapterPath -> $canonicalPmPath -> $missingPmReference")
     }
 }
 
@@ -591,7 +844,7 @@ foreach ($relativePath in @('AGENTS.md', 'CLAUDE.md')) {
     }
 }
 
-foreach ($relativeDir in @('docs\design', 'vault\wiki', 'templates\core')) {
+foreach ($relativeDir in @('docs\design', 'docs\projecting', 'vault\wiki', 'templates\core')) {
     $dir = Join-Path $targetFullPath $relativeDir
     if (Test-Path -LiteralPath $dir) {
         Get-ChildItem -LiteralPath $dir -Recurse -Force -File -Filter '*.md' |
@@ -653,13 +906,19 @@ $unregisteredSemanticCandidates = @(Get-UnregisteredSemanticCandidates)
 $missingArchiveManifestColumns = @(Get-MissingArchiveManifestColumns)
 $unindexedArchiveItems = @(Get-UnindexedArchiveItems)
 $looseArchiveCandidates = @(Get-LooseArchiveCandidates)
+$bridgeModeIssues = @(Get-BridgeModeIssues $earlyMetadata)
+$missionControlIssues = @(Get-MissionControlIssues $earlyMetadata)
+$missionControl = Get-PropertyValue $earlyMetadata 'mission_control' $null
 
 $runningHelperVersion = Get-RunningHelperVersion
 $projectSosVersion = ''
 $projectTemplateVersion = ''
-$projectVersionRelation = if (Test-RelativePath '.claude\sos\sos.json') { 'project-version-missing' } else { 'not-installed' }
+$projectVersionRelation = if ((Test-RelativePath '.sos\sos.json') -or (Test-RelativePath '.claude\sos\sos.json')) { 'project-version-missing' } else { 'not-installed' }
 $versionWarnings = New-Object System.Collections.Generic.List[string]
-$sosJsonPath = Join-Path $targetFullPath '.claude\sos\sos.json'
+$sosJsonPath = Join-Path $targetFullPath '.sos\sos.json'
+if (!(Test-Path -LiteralPath $sosJsonPath)) {
+    $sosJsonPath = Join-Path $targetFullPath '.claude\sos\sos.json'
+}
 
 if (Test-Path -LiteralPath $sosJsonPath) {
     try {
@@ -689,7 +948,7 @@ if (Test-Path -LiteralPath $sosJsonPath) {
     }
     catch {
         $projectVersionRelation = 'metadata-unreadable'
-        $versionWarnings.Add('project has .claude/sos/sos.json but it could not be read; write commands must not run')
+        $versionWarnings.Add('project has SOS metadata but it could not be read; write commands must not run')
     }
 }
 
@@ -704,6 +963,8 @@ $status = if (
     $reservedVaultRegistryPaths.Count -eq 0 -and
     $missingArchiveManifestColumns.Count -eq 0 -and
     $unindexedArchiveItems.Count -eq 0 -and
+    $bridgeModeIssues.Count -eq 0 -and
+    $missionControlIssues.Count -eq 0 -and
     $versionWarnings.Count -eq 0
 ) {
     'healthy'
@@ -733,6 +994,14 @@ else {
     MissingArchiveManifestColumnCount = $missingArchiveManifestColumns.Count
     UnindexedArchiveItemCount = $unindexedArchiveItems.Count
     LooseArchiveCandidateCount = $looseArchiveCandidates.Count
+    BridgeModeIssueCount = $bridgeModeIssues.Count
+    MissionControlEnabled = (Get-PropertyValue $missionControl 'enabled' $false) -eq $true
+    MissionControlAcceptedSegmentCount = @(Get-PropertyValue $missionControl 'accepted_segments' @()).Count
+    MissionControlProposedAppraisalCount = @(Get-PropertyValue $missionControl 'proposed_appraisals' @()).Count
+    MissionControlUnresolvedAppraisalCount = @(Get-UnresolvedMissionControlAppraisals $missionControl).Count
+    MissionControlAllocationCount = @(Get-PropertyValue $missionControl 'allocations' @()).Count
+    MissionControlSourceOfTruthIssueGapCount = @(Get-MissionControlSourceOfTruthIssueGaps $missionControl).Count
+    MissionControlIssueCount = $missionControlIssues.Count
 }
 
 if ($versionWarnings.Count -gt 0) {
@@ -798,4 +1067,14 @@ if ($unindexedArchiveItems.Count -gt 0) {
 if ($looseArchiveCandidates.Count -gt 0) {
     "`nLoose archive candidates:"
     $looseArchiveCandidates | Sort-Object
+}
+
+if ($bridgeModeIssues.Count -gt 0) {
+    "`nBridge mode issues:"
+    $bridgeModeIssues | Sort-Object
+}
+
+if ($missionControlIssues.Count -gt 0) {
+    "`nMission Control issues:"
+    $missionControlIssues | Sort-Object
 }

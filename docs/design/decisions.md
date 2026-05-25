@@ -15,8 +15,8 @@ status: active
 | DEC-003 | Use `.claude` for active SOS/Workspacer context in v0.1. | SRC-004 | Aligns with Claude Code and existing projects. |
 | DEC-004 | Put SOS system material under `.claude/sos/`. | SRC-010, SRC-011 | Avoids ambiguity between active context and system/export/templates. |
 | DEC-005 | Put `sos.json` under `.claude/sos/sos.json`. | SRC-016 | Keeps machine metadata with system material. |
-| DEC-006 | Every node has `vault/` with `triage`, `wiki`, `archive`, and `outbox`. | SRC-007, SRC-008 | The vault is the KB in every solution/project/node. |
-| DEC-007 | Use `triage`, not `inbox`, for the vault capture lane. | SRC-008, SRC-009 | Inbox remains available for future node/team/agent work queues. |
+| DEC-006 | Applied project nodes install a lightweight structure: `.sos/`, `docs/projecting/`, and `specs/`; `vault/` is optional by explicit adoption. | SRC-007, SRC-008, SRC-056 | Project repos should not become miniature copies of the SolutionOS source repo. |
+| DEC-007 | If a project adopts `vault/`, use `triage`, not `inbox`, for the vault capture lane. | SRC-008, SRC-009 | Inbox remains available for future node/team/agent work queues. |
 | DEC-008 | Use `TOOLKITS.md` under `.claude/sos/`, plural. | SRC-015 | Captures global toolset preferences/policies without bloating local `TOOLS.md`. |
 | DEC-009 | Use `.claude/sos/export/SOS-BUILDER.md` for SOS-compatible context export. | SRC-012 | Builder is for exporting/building a package for SOS. |
 | DEC-010 | Use `.claude/sos/export/SOS-INSTALL.md` for portable install/init instructions. | SRC-013, SRC-022 | Install and export are both copy-out portable assets. |
@@ -40,3 +40,6 @@ status: active
 | DEC-028 | Keep historical/retained material in `vault/archive/` and distinguish intent through manifest metadata. | SRC-052 | The archive should not become a second visible history tree; `/sos:archive` and `/sos:unarchive` provide controlled preservation/reactivation with Q&A, cancel, byte preservation, metadata, and audit checks. |
 | DEC-029 | Add `/sos:assistant` as the guided front door, backed by `.claude/sos/ASSISTANT.md`. | SRC-053 | Users should be able to ask SOS what to do in plain English; assistant routes to existing protocols rather than creating parallel rules. |
 | DEC-030 | Add `.claude/sos/SOS-VISUAL.html` as a local visual map referenced by help/about. | SRC-054 | A simple visual aid helps users understand SOS quickly, but Markdown protocols and manifests remain authoritative. |
+| DEC-031 | Treat Backlog.md as solution-level planning for SolutionOS by default, not as an applied-project install default. | SRC-056 | Applied projects can adopt a task adapter deliberately, but the default project repo should remain generic and lightweight. |
+| DEC-032 | Support bridge mode for private solution/control repos driving shareable product repos. | SRC-057 | Real projects may need private evidence and legacy context outside the product repo while still creating product issues and later promoting clean implementation diffs. |
+| DEC-033 | Add Mission Control as the preferred controller for complex multi-agent and bridge-mode work. | SRC-058 | One controlling session prevents duplicate segments, unsafe branch/worktree creation, confused product issue boundaries, premature edits or planning docs, private-context leakage, and lost promotion state. |

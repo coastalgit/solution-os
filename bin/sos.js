@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { createInterface } from 'node:readline/promises';
@@ -13,6 +14,19 @@ const validNodeKinds = new Set(['solution', 'project', 'module', 'workshop', 're
 const requiredFiles = [
   'CLAUDE.md',
   'AGENTS.md',
+  '.sos/sos.json',
+  '.sos/sos-change.log',
+  '.sos/README.md',
+  '.sos/context/PM.md',
+  '.sos/context/STONE.md',
+  '.sos/context/ACTORS.md',
+  '.sos/context/TOOLS.md',
+  '.sos/context/WORKFLOW.md',
+  '.sos/templates/adr.md',
+  '.sos/frameworks/agentic-sdlc/manifest.json',
+  '.sos/frameworks/agentic-sdlc/README.md',
+  '.sos/frameworks/bridge-mode/README.md',
+  '.sos/frameworks/mission-control/README.md',
   '.claude/PM.md',
   '.claude/STONE.md',
   '.claude/ACTORS.md',
@@ -54,24 +68,38 @@ const requiredFiles = [
   '.claude/sos/scripts/sos-audit.ps1',
   '.claude/sos/scripts/sos-migrate-assess.ps1',
   '.claude/sos/export/SOS-BUILDER.md',
-  '.claude/sos/export/SOS-INSTALL.md',
-  'vault/triage/_manifest.md',
-  'vault/wiki/_manifest.md',
-  'vault/archive/_manifest.md',
-  'vault/outbox/_manifest.md'
+  '.claude/sos/export/SOS-INSTALL.md'
+];
+
+const appliedProjectRequiredFiles = [
+  'docs/projecting/README.md',
+  'docs/projecting/plan.md',
+  'docs/projecting/phases.md',
+  'docs/projecting/workstreams.md',
+  'docs/projecting/status.md',
+  'docs/projecting/risks.md',
+  'specs/README.md'
 ];
 
 const requiredDirs = [
-  'vault/triage',
-  'vault/wiki',
-  'vault/archive',
-  'vault/outbox',
+  '.sos',
+  '.sos/context',
+  '.sos/templates',
+  '.sos/frameworks',
+  '.sos/frameworks/agentic-sdlc',
+  '.sos/frameworks/bridge-mode',
+  '.sos/frameworks/mission-control',
   '.claude/sos',
   '.claude/sos/scripts',
   '.claude/sos/export',
   '.claude/sos/produce',
   '.claude/sos/produce/presentation',
   '.claude/commands/sos'
+];
+
+const appliedProjectRequiredDirs = [
+  'docs/projecting',
+  'specs'
 ];
 
 const rootContextFileCandidates = [
@@ -83,7 +111,28 @@ const rootContextFileCandidates = [
   'SPEC.md'
 ];
 
-const gitignoreSosBlock = `\n# SolutionOS — private input lane (Git-ignored)\n# Material here is for ingestion into wiki summaries only.\n# Source files in /resources/ never enter vault as raw bytes.\n/resources/\n`;
+const sosUserRequiredDirs = [
+  'wiki',
+  'skills',
+  'workflows',
+  'commands',
+  'templates',
+  'profiles'
+];
+
+const adapterShimTargets = {
+  'AGENTS.md': '.sos/context/PM.md',
+  'CLAUDE.md': '.sos/context/PM.md',
+  '.claude/PM.md': '.sos/context/PM.md',
+  '.claude/STONE.md': '.sos/context/STONE.md',
+  '.claude/ACTORS.md': '.sos/context/ACTORS.md',
+  '.claude/TOOLS.md': '.sos/context/TOOLS.md',
+  '.claude/WORKFLOW.md': '.sos/context/WORKFLOW.md'
+};
+
+const adapterShimBlockPattern = /<!-- SOS:BEGIN adapter-shim\b[\s\S]*?<!-- SOS:END adapter-shim -->/;
+
+const gitignoreSosBlock = `\n# SolutionOS — private input lane (Git-ignored)\n# Material here is for local-only source material and should not be committed.\n/resources/\n`;
 
 const gitignoreResourcePatterns = [
   /^\s*\/?resources\/?\s*$/m,
@@ -92,22 +141,21 @@ const gitignoreResourcePatterns = [
 ];
 
 const pmRequiredReferences = [
-  '.claude/STONE.md',
-  '.claude/ACTORS.md',
-  '.claude/TOOLS.md',
-  '.claude/WORKFLOW.md',
-  '.claude/sos',
-  '.claude/skills/sos',
-  '.claude/commands/sos',
-  'vault/triage',
-  'vault/wiki',
-  'vault/archive',
-  'vault/outbox'
+  '.sos/context/STONE.md',
+  '.sos/context/ACTORS.md',
+  '.sos/context/TOOLS.md',
+  '.sos/context/WORKFLOW.md',
+  'docs/projecting',
+  'specs',
+  '.sos/system',
+  '.sos/frameworks',
+  '.claude/sos'
 ];
 
 const adapterRequiredReferences = {
-  'CLAUDE.md': ['.claude/PM.md'],
-  'AGENTS.md': ['.claude/PM.md', '.claude/sos/COMMANDS.md']
+  'CLAUDE.md': ['.sos/context/PM.md'],
+  'AGENTS.md': ['.sos/context/PM.md', '.claude/sos/COMMANDS.md'],
+  '.claude/PM.md': ['.sos/context/PM.md']
 };
 
 const reservedVaultRegistryNames = new Set([
@@ -201,6 +249,10 @@ async function main() {
     case 'summary':
       statusCommand(options);
       return;
+    case 'skills-list':
+    case 'skills':
+      skillsListCommand(options);
+      return;
     case 'migrate':
     case 'migrate-assess':
       migrateAssessCommand(options);
@@ -274,6 +326,7 @@ Usage:
   sos install [--target .] [--node-kind project] [--dry-run] [--yes]
   sos audit [--target .] [--json]
   sos status [--target .] [--json]
+  sos skills-list [--target .] [--json]
   sos migrate [--target .] [--json]
   sos version
 
@@ -282,10 +335,12 @@ Recommended flow:
   sos install
   sos audit
 
-The SOS tool is installed globally. The project receives its own local SOS node files.`);
+The SOS tool is installed from GitHub or globally. The installer ensures ~/.sos-user exists and applies the local .sos node files for the current project.`);
 }
 
 async function installCommand(options) {
+  options.approvedApply = options.apply;
+
   if (!fs.existsSync(templateRoot)) {
     throw new Error(`template root not found: ${templateRoot}`);
   }
@@ -324,6 +379,8 @@ async function installCommand(options) {
     TargetPath: options.target,
     TemplateRoot: templateRoot,
     ExistingSosInstalled: versionInfo.SosInstalled,
+    LegacyClaudeSosInstalled: versionInfo.LegacyClaudeSosInstalled,
+    SosUserHome: getSosUserHome(),
     ProjectSosVersion: versionInfo.ProjectSosVersion,
     RunningCliVersion: versionInfo.RunningCliVersion,
     ProjectVersionRelation: versionInfo.ProjectVersionRelation,
@@ -337,7 +394,9 @@ async function installCommand(options) {
     CreatedCount: 0,
     OverwrittenCount: 0,
     SkippedExistingCount: skipped.length,
-    MetadataUpdated: false
+    MetadataUpdated: false,
+    AdapterShimPolicy: 'append-or-update-sos-managed-block-only',
+    ChangeLog: '.sos/sos-change.log'
   };
 
   if (options.dryRun || requiresApproval || planned.length === 0) {
@@ -376,6 +435,7 @@ async function installCommand(options) {
       }
       return;
     }
+    options.approvedApply = true;
   }
 
   fs.mkdirSync(options.target, { recursive: true });
@@ -388,7 +448,7 @@ async function installCommand(options) {
     created.push(relativePath);
   }
 
-  const sosJsonRelative = '.claude/sos/sos.json';
+  const sosJsonRelative = '.sos/sos.json';
   const sosJsonPath = path.join(options.target, ...sosJsonRelative.split('/'));
   let metadataUpdated = false;
 
@@ -410,6 +470,10 @@ async function installCommand(options) {
     CreatedCount: created.length,
     OverwrittenCount: overwritten.length,
     MetadataUpdated: metadataUpdated,
+    SosUserHomeAction: postInstall.sosUser.action,
+    AdapterShimActionCount: postInstall.adapterShims.changed.length,
+    TaskAdapterNoticeCount: postInstall.taskAdapters.notices.length,
+    ChangeLogAction: postInstall.changeLog.action,
     GitignoreAction: postInstall.gitignore.action,
     GitignoreReason: postInstall.gitignore.reason,
     RootContextFilesDetected: postInstall.rootContextFiles
@@ -425,9 +489,19 @@ async function installCommand(options) {
 }
 
 async function runPostInstallHooks(options) {
+  const sosUser = ensureSosUserHome(options);
+  const adapterShims = ensureAdapterShims(options);
+  const taskAdapters = detectTaskAdapters(options.target);
   const gitignore = await ensureResourcesInGitignore(options);
   const rootContextFiles = scanRootContextFiles(options.target);
-  return { gitignore, rootContextFiles };
+  const changeLog = appendChangeLog(options, {
+    sosUser,
+    adapterShims,
+    taskAdapters,
+    gitignore,
+    rootContextFiles
+  });
+  return { sosUser, adapterShims, taskAdapters, gitignore, rootContextFiles, changeLog };
 }
 
 function checkGitignoreState(targetPath) {
@@ -442,6 +516,169 @@ function checkGitignoreState(targetPath) {
     }
   }
   return { action: 'would-append', reason: '/resources/ entry missing from .gitignore' };
+}
+
+function canApplyInstallHooks(options) {
+  return Boolean(options.apply || options.approvedApply);
+}
+
+function getSosUserHome() {
+  return process.env.SOS_USER_HOME || path.join(os.homedir(), '.sos-user');
+}
+
+function getSosHome() {
+  return process.env.SOS_HOME || path.join(os.homedir(), '.sos');
+}
+
+function ensureSosUserHome(options) {
+  const home = getSosUserHome();
+  const existed = fs.existsSync(home);
+  const canWrite = canApplyInstallHooks(options);
+
+  if (!canWrite) {
+    return {
+      action: existed ? 'already-present' : 'would-create',
+      path: home
+    };
+  }
+
+  fs.mkdirSync(home, { recursive: true });
+  for (const dir of sosUserRequiredDirs) {
+    fs.mkdirSync(path.join(home, dir), { recursive: true });
+  }
+
+  const readmePath = path.join(home, 'README.md');
+  if (!fs.existsSync(readmePath)) {
+    fs.writeFileSync(readmePath, `# SOS User Home\n\nThis private directory stores portable user-level SOS knowledge, skills, workflows, commands, templates, and profile preferences.\n\nThe SOS framework/runtime belongs in ~/.sos or the project .sos directory. Keep framework files out of this repo-backed user home.\n`, 'utf8');
+  }
+
+  const metadataPath = path.join(home, 'sos-user.json');
+  if (!fs.existsSync(metadataPath)) {
+    fs.writeFileSync(metadataPath, `${JSON.stringify({
+      type: 'sos-user-home',
+      schema_version: 1,
+      created_by: 'solution-os',
+      portable: true
+    }, null, 2)}\n`, 'utf8');
+  }
+
+  const gitignorePath = path.join(home, '.gitignore');
+  if (!fs.existsSync(gitignorePath)) {
+    fs.writeFileSync(gitignorePath, `local.json\n.sos-backups/\nreports/\n`, 'utf8');
+  }
+
+  return {
+    action: existed ? 'ensured' : 'created',
+    path: home
+  };
+}
+
+function ensureAdapterShims(options) {
+  const changed = [];
+  const planned = [];
+  const skipped = [];
+  const canWrite = canApplyInstallHooks(options);
+
+  for (const [relativePath, target] of Object.entries(adapterShimTargets)) {
+    const filePath = path.join(options.target, ...relativePath.split('/'));
+    if (!fs.existsSync(filePath)) {
+      skipped.push(`${relativePath}: missing`);
+      continue;
+    }
+
+    const content = readText(filePath);
+    const block = getAdapterShimBlock(relativePath, target);
+    const nextContent = upsertAdapterShimBlock(content, block);
+
+    if (nextContent === content) {
+      skipped.push(`${relativePath}: current`);
+      continue;
+    }
+
+    if (!canWrite) {
+      planned.push(relativePath);
+      continue;
+    }
+
+    fs.writeFileSync(filePath, nextContent, 'utf8');
+    changed.push(relativePath);
+  }
+
+  return { changed, planned, skipped };
+}
+
+function getAdapterShimBlock(relativePath, target) {
+  const label = relativePath === 'CLAUDE.md'
+    ? 'Claude Code'
+    : relativePath === 'AGENTS.md'
+      ? 'Codex'
+      : 'Claude-shaped compatibility';
+  const commandVocabulary = relativePath === 'AGENTS.md'
+    ? '\n\nFor SOS command vocabulary, use `.claude/sos/COMMANDS.md` while the Claude compatibility surface remains installed.'
+    : '';
+
+  return `<!-- SOS:BEGIN adapter-shim v${getPackageVersion()} -->\nThis project uses SolutionOS.\n\nRead \`${target}\` as the canonical SOS context for this file.${commandVocabulary}\n\nThis ${label} shim is version-controlled and may be updated by SOS, but only inside this managed block. Existing content outside the block must be preserved.\n<!-- SOS:END adapter-shim -->`;
+}
+
+function upsertAdapterShimBlock(content, block) {
+  const normalized = content.replace(/\s+$/, '');
+  if (adapterShimBlockPattern.test(content)) {
+    return content.replace(adapterShimBlockPattern, block);
+  }
+  return `${normalized}\n\n${block}\n`;
+}
+
+function detectTaskAdapters(targetPath) {
+  const detections = [];
+  const candidates = [
+    ['backlog', 'Backlog.md task directory'],
+    ['.backlog', 'Backlog.md task directory'],
+    ['Backlog.md', 'Backlog.md root file'],
+    ['.superpowers', 'Superpowers task/workflow directory'],
+    ['superpowers', 'Superpowers task/workflow directory'],
+    ['.claude/superpowers', 'Claude Superpowers directory']
+  ];
+
+  for (const [relativePath, label] of candidates) {
+    if (exists(targetPath, relativePath)) {
+      detections.push({ Path: relativePath, Adapter: label });
+    }
+  }
+
+  const notices = [];
+  if (detections.length > 0) {
+    notices.push(`existing task/workflow adapter detected (${detections.map((item) => item.Path).join(', ')}); SOS will warn before switching adapters`);
+  } else {
+    notices.push('no project-local task adapter detected; applied projects use the generic SOS structure unless one is explicitly adopted');
+  }
+
+  return { detections, notices };
+}
+
+function appendChangeLog(options, details) {
+  if (!canApplyInstallHooks(options)) {
+    return { action: 'skipped', reason: 'install not approved' };
+  }
+
+  const changeLogPath = path.join(options.target, '.sos', 'sos-change.log');
+  if (!fs.existsSync(path.dirname(changeLogPath))) {
+    return { action: 'skipped', reason: '.sos directory missing' };
+  }
+
+  const lines = [
+    '',
+    `${new Date().toISOString().slice(0, 10)} SOS ${getPackageVersion()} install`,
+    `- Ensured SOS user home: ${details.sosUser.action}.`,
+    `- Adapter shims changed: ${details.adapterShims.changed.length}.`,
+    `- Gitignore action: ${details.gitignore.action}.`
+  ];
+
+  for (const notice of details.taskAdapters.notices) {
+    lines.push(`- Task adapter: ${notice}.`);
+  }
+
+  fs.appendFileSync(changeLogPath, `${lines.join('\n')}\n`, 'utf8');
+  return { action: 'appended', path: '.sos/sos-change.log' };
 }
 
 async function ensureResourcesInGitignore(options) {
@@ -498,12 +735,32 @@ function scanRootContextFiles(targetPath) {
 }
 
 function printPostInstallSummary(postInstall) {
-  const { gitignore, rootContextFiles } = postInstall;
+  const { sosUser, adapterShims, taskAdapters, changeLog, gitignore, rootContextFiles } = postInstall;
+
+  if (sosUser.action === 'created') {
+    console.log(`\n.sos-user: created ${sosUser.path}.`);
+  } else if (sosUser.action === 'would-create') {
+    console.log(`\n.sos-user: would create ${sosUser.path} after approval.`);
+  }
+
+  if (adapterShims.changed.length > 0) {
+    console.log(`Adapter shims: updated ${adapterShims.changed.length} managed block(s); existing content outside SOS blocks preserved.`);
+  } else if (adapterShims.planned.length > 0) {
+    console.log(`Adapter shims: would update ${adapterShims.planned.length} managed block(s) after approval.`);
+  }
+
+  for (const notice of taskAdapters.notices) {
+    console.log(`Task adapter: ${notice}.`);
+  }
 
   if (gitignore.action === 'appended') {
     console.log(`\n.gitignore: appended /resources/ block to existing file (existing entries preserved).`);
   } else if (gitignore.action === 'skipped') {
     console.log(`\n.gitignore: append skipped — re-run with --yes after reviewing if you want /resources/ added.`);
+  }
+
+  if (changeLog.action === 'appended') {
+    console.log(`Change log: updated .sos/sos-change.log.`);
   }
 
   printRootContextHints(rootContextFiles, false);
@@ -558,6 +815,8 @@ function auditCommand(options) {
   printList('Missing archive manifest columns', result.missingArchiveManifestColumns, options.json);
   printList('Unindexed archive items', result.unindexedArchiveItems, options.json);
   printList('Loose archive candidates', result.looseArchiveCandidates, options.json);
+  printList('Bridge mode issues', result.bridgeModeIssues, options.json);
+  printList('Mission Control issues', result.missionControlIssues, options.json);
 
   if (result.summary.Status !== 'healthy') {
     process.exitCode = 1;
@@ -566,20 +825,28 @@ function auditCommand(options) {
 
 function statusCommand(options) {
   const audit = auditTarget(options.target);
-  const metadata = readJson(path.join(options.target, '.claude/sos/sos.json'));
+  const metadata = readProjectMetadata(options.target);
+  const taskAdapters = detectTaskAdapters(options.target);
   const result = {
     Status: audit.summary.Status,
     TargetPath: options.target,
-    SosInstalled: fs.existsSync(path.join(options.target, '.claude/sos/sos.json')),
+    SosInstalled: fs.existsSync(path.join(options.target, '.sos/sos.json')),
+    LegacyClaudeSosInstalled: fs.existsSync(path.join(options.target, '.claude/sos/sos.json')),
+    SosHome: getSosHome(),
+    SosHomeExists: fs.existsSync(getSosHome()),
+    SosUserHome: getSosUserHome(),
+    SosUserHomeExists: fs.existsSync(getSosUserHome()),
     RunningCliVersion: audit.summary.RunningCliVersion,
     SosVersion: metadata?.sos_version || '',
     TemplateVersion: metadata?.template_version || '',
+    SchemaVersion: metadata?.schema_version || '',
     ProjectVersionRelation: audit.summary.ProjectVersionRelation,
     VersionWarningCount: audit.summary.VersionWarningCount,
     NodeName: metadata?.node?.name || '',
     NodeKind: metadata?.node?.kind || '',
     TriageItemCount: countNodeFiles(path.join(options.target, 'vault/triage')),
     WikiNoteCount: countNodeFiles(path.join(options.target, 'vault/wiki')),
+    ProjectingDocCount: countNodeFiles(path.join(options.target, 'docs/projecting')),
     OutboxItemCount: countNodeFiles(path.join(options.target, 'vault/outbox')),
     MissingFileCount: audit.summary.MissingFileCount,
     MissingDirCount: audit.summary.MissingDirCount,
@@ -591,8 +858,20 @@ function statusCommand(options) {
     UnregisteredSemanticCandidateCount: audit.summary.UnregisteredSemanticCandidateCount,
     MissingArchiveManifestColumnCount: audit.summary.MissingArchiveManifestColumnCount,
     UnindexedArchiveItemCount: audit.summary.UnindexedArchiveItemCount,
-    LooseArchiveCandidateCount: audit.summary.LooseArchiveCandidateCount
+    LooseArchiveCandidateCount: audit.summary.LooseArchiveCandidateCount,
+    BridgeModeIssueCount: audit.summary.BridgeModeIssueCount,
+    MissionControlEnabled: Boolean(metadata?.mission_control?.enabled),
+    MissionControlSessionName: metadata?.mission_control?.session_name || '',
+    MissionControlAcceptedSegmentCount: Array.isArray(metadata?.mission_control?.accepted_segments) ? metadata.mission_control.accepted_segments.length : 0,
+    MissionControlProposedAppraisalCount: Array.isArray(metadata?.mission_control?.proposed_appraisals) ? metadata.mission_control.proposed_appraisals.length : 0,
+    MissionControlUnresolvedAppraisalCount: getUnresolvedMissionControlAppraisals(metadata?.mission_control).length,
+    MissionControlAllocationCount: Array.isArray(metadata?.mission_control?.allocations) ? metadata.mission_control.allocations.length : 0,
+    MissionControlSourceOfTruthIssueGapCount: getMissionControlSourceOfTruthIssueGaps(metadata?.mission_control).length,
+    MissionControlIssueCount: audit.summary.MissionControlIssueCount
   };
+  result.TaskAdapter = metadata?.task_adapter?.active || '';
+  result.TaskAdapterCandidate = metadata?.task_adapter?.preferred_candidate || '';
+  result.TaskAdapterDetectionCount = taskAdapters.detections.length;
 
   printResult(result, options.json);
   if (result.Status !== 'healthy') {
@@ -600,12 +879,70 @@ function statusCommand(options) {
   }
 }
 
+function skillsListCommand(options) {
+  const localSkills = listSkillDirs(path.join(options.target, '.sos/skills'))
+    .map((name) => ({ Name: name, Scope: 'local', Installed: true }));
+  const claudeSkills = listSkillDirs(path.join(options.target, '.claude/skills'))
+    .map((name) => ({ Name: name, Scope: name === 'sos' ? 'packaged-claude-shim' : 'local-claude', Installed: true }));
+  const globalSkills = listSkillDirs(path.join(getSosUserHome(), 'skills'))
+    .map((name) => ({
+      Name: name,
+      Scope: 'global-user',
+      Installed: localSkills.some((item) => item.Name === name) || claudeSkills.some((item) => item.Name === name)
+    }));
+
+  const combined = [...localSkills, ...claudeSkills, ...globalSkills]
+    .sort((a, b) => a.Name.localeCompare(b.Name) || a.Scope.localeCompare(b.Scope));
+
+  const result = {
+    TargetPath: options.target,
+    SosHome: getSosHome(),
+    SosUserHome: getSosUserHome(),
+    LocalSkillCount: localSkills.length + claudeSkills.length,
+    GlobalAvailableCount: globalSkills.filter((item) => !item.Installed).length,
+    Skills: combined
+  };
+
+  if (options.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  printResult({
+    TargetPath: result.TargetPath,
+    SosHome: getSosHome(),
+    SosUserHome: result.SosUserHome,
+    LocalSkillCount: result.LocalSkillCount,
+    GlobalAvailableCount: result.GlobalAvailableCount
+  }, false);
+
+  if (combined.length > 0) {
+    console.log('\nSkills:');
+    for (const skill of combined) {
+      const state = skill.Installed ? 'installed' : 'available-global';
+      console.log(`- ${skill.Name} (${skill.Scope}, ${state})`);
+    }
+  }
+}
+
+function listSkillDirs(rootPath) {
+  if (!fs.existsSync(rootPath)) {
+    return [];
+  }
+
+  return fs.readdirSync(rootPath, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .filter((entry) => fs.existsSync(path.join(rootPath, entry.name, 'SKILL.md')))
+    .map((entry) => entry.name)
+    .sort();
+}
+
 function migrateAssessCommand(options) {
   const candidates = [
     ['vault/inbox', 'legacy vault inbox; consider moving durable raw material to vault/triage'],
     ['kb', 'legacy knowledge base; consider mapping durable notes to vault/wiki'],
     ['knowledge-base', 'legacy knowledge base; consider mapping durable notes to vault/wiki'],
-    ['.ai', 'legacy AI control folder; inspect for reusable context'],
+    ['local-agent-state', 'legacy AI control folder; inspect locally only and do not publish raw contents'],
     ['.claude/kb', 'legacy Claude KB; inspect before merging into vault/wiki'],
     ['.claude/seshmem', 'session memory; summarize durable facts before archiving']
   ];
@@ -632,12 +969,19 @@ function migrateAssessCommand(options) {
 
 function auditTarget(targetPath) {
   const target = path.resolve(targetPath);
-  const missingFiles = requiredFiles.filter((relativePath) => !exists(target, relativePath));
-  const missingDirs = requiredDirs.filter((relativePath) => !exists(target, relativePath));
+  const nodeKind = readProjectMetadata(target)?.node?.kind || 'project';
+  const targetRequiredFiles = nodeKind === 'solution'
+    ? requiredFiles
+    : [...requiredFiles, ...appliedProjectRequiredFiles];
+  const targetRequiredDirs = nodeKind === 'solution'
+    ? requiredDirs
+    : [...requiredDirs, ...appliedProjectRequiredDirs];
+  const missingFiles = targetRequiredFiles.filter((relativePath) => !exists(target, relativePath));
+  const missingDirs = targetRequiredDirs.filter((relativePath) => !exists(target, relativePath));
   const versionInfo = getVersionInfo(target);
   const versionWarnings = getVersionWarnings(versionInfo);
 
-  const pmContent = readText(path.join(target, '.claude/PM.md'));
+  const pmContent = readText(getCanonicalPmPath(target));
   const missingPmReferences = pmRequiredReferences.filter((relativePath) => !contentReferences(pmContent, relativePath));
 
   const missingAdapterDelegation = [];
@@ -652,11 +996,11 @@ function auditTarget(targetPath) {
       }
     }
 
-    if (!contentReferences(content, '.claude/PM.md')) {
-      unreachableSurfacePaths.push(`${adapterPath} -> .claude/PM.md`);
+    if (!contentReferences(content, '.sos/context/PM.md')) {
+      unreachableSurfacePaths.push(`${adapterPath} -> .sos/context/PM.md`);
     } else {
       for (const missingReference of missingPmReferences) {
-        unreachableSurfacePaths.push(`${adapterPath} -> .claude/PM.md -> ${missingReference}`);
+        unreachableSurfacePaths.push(`${adapterPath} -> .sos/context/PM.md -> ${missingReference}`);
       }
     }
   }
@@ -674,6 +1018,9 @@ function auditTarget(targetPath) {
   const missingArchiveManifestColumns = getMissingArchiveManifestColumns(target);
   const unindexedArchiveItems = getUnindexedArchiveItems(target);
   const looseArchiveCandidates = getLooseArchiveCandidates(target);
+  const metadata = readProjectMetadata(target);
+  const bridgeModeIssues = getBridgeModeIssues(target, metadata);
+  const missionControlIssues = getMissionControlIssues(target, metadata);
   const status = (
     missingFiles.length === 0 &&
     missingDirs.length === 0 &&
@@ -685,6 +1032,8 @@ function auditTarget(targetPath) {
     reservedVaultRegistryPaths.length === 0 &&
     missingArchiveManifestColumns.length === 0 &&
     unindexedArchiveItems.length === 0 &&
+    bridgeModeIssues.length === 0 &&
+    missionControlIssues.length === 0 &&
     versionWarnings.length === 0
   ) ? 'healthy' : 'attention';
 
@@ -695,6 +1044,7 @@ function auditTarget(targetPath) {
       RunningCliVersion: versionInfo.RunningCliVersion,
       ProjectSosVersion: versionInfo.ProjectSosVersion,
       ProjectTemplateVersion: versionInfo.ProjectTemplateVersion,
+      LegacyClaudeSosInstalled: versionInfo.LegacyClaudeSosInstalled,
       ProjectVersionRelation: versionInfo.ProjectVersionRelation,
       VersionWarningCount: versionWarnings.length,
       MissingFileCount: missingFiles.length,
@@ -709,7 +1059,15 @@ function auditTarget(targetPath) {
       UnregisteredSemanticCandidateCount: unregisteredSemanticCandidates.length,
       MissingArchiveManifestColumnCount: missingArchiveManifestColumns.length,
       UnindexedArchiveItemCount: unindexedArchiveItems.length,
-      LooseArchiveCandidateCount: looseArchiveCandidates.length
+      LooseArchiveCandidateCount: looseArchiveCandidates.length,
+      BridgeModeIssueCount: bridgeModeIssues.length,
+      MissionControlEnabled: Boolean(metadata?.mission_control?.enabled),
+      MissionControlAcceptedSegmentCount: Array.isArray(metadata?.mission_control?.accepted_segments) ? metadata.mission_control.accepted_segments.length : 0,
+      MissionControlProposedAppraisalCount: Array.isArray(metadata?.mission_control?.proposed_appraisals) ? metadata.mission_control.proposed_appraisals.length : 0,
+      MissionControlUnresolvedAppraisalCount: getUnresolvedMissionControlAppraisals(metadata?.mission_control).length,
+      MissionControlAllocationCount: Array.isArray(metadata?.mission_control?.allocations) ? metadata.mission_control.allocations.length : 0,
+      MissionControlSourceOfTruthIssueGapCount: getMissionControlSourceOfTruthIssueGaps(metadata?.mission_control).length,
+      MissionControlIssueCount: missionControlIssues.length
     },
     missingFiles,
     missingDirs,
@@ -723,15 +1081,19 @@ function auditTarget(targetPath) {
     unregisteredSemanticCandidates,
     missingArchiveManifestColumns,
     unindexedArchiveItems,
-    looseArchiveCandidates
+    looseArchiveCandidates,
+    bridgeModeIssues,
+    missionControlIssues
   };
 }
 
 function getVersionInfo(target) {
   const runningVersion = getPackageVersion();
-  const metadataPath = path.join(target, '.claude/sos/sos.json');
+  const metadataPath = getProjectMetadataPath(target);
   const metadata = readJson(metadataPath);
-  const installed = fs.existsSync(metadataPath);
+  const installed = Boolean(metadataPath && fs.existsSync(metadataPath));
+  const legacyPath = path.join(target, '.claude/sos/sos.json');
+  const legacyInstalled = fs.existsSync(legacyPath);
   const projectVersion = metadata?.sos_version || '';
   const templateVersion = metadata?.template_version || '';
   const comparison = projectVersion ? compareVersions(projectVersion, runningVersion) : null;
@@ -753,11 +1115,38 @@ function getVersionInfo(target) {
 
   return {
     SosInstalled: installed,
+    LegacyClaudeSosInstalled: legacyInstalled,
     RunningCliVersion: runningVersion,
     ProjectSosVersion: projectVersion,
     ProjectTemplateVersion: templateVersion,
     ProjectVersionRelation: relation
   };
+}
+
+function getProjectMetadataPath(target) {
+  const currentPath = path.join(target, '.sos/sos.json');
+  if (fs.existsSync(currentPath)) {
+    return currentPath;
+  }
+
+  const legacyPath = path.join(target, '.claude/sos/sos.json');
+  if (fs.existsSync(legacyPath)) {
+    return legacyPath;
+  }
+
+  return currentPath;
+}
+
+function readProjectMetadata(target) {
+  return readJson(getProjectMetadataPath(target));
+}
+
+function getCanonicalPmPath(target) {
+  const currentPath = path.join(target, '.sos/context/PM.md');
+  if (fs.existsSync(currentPath)) {
+    return currentPath;
+  }
+  return path.join(target, '.claude/PM.md');
 }
 
 function getVersionWarnings(versionInfo) {
@@ -814,7 +1203,7 @@ function parseVersion(value) {
 }
 
 function getMissingActorsAliasColumns(target) {
-  const actorsPath = path.join(target, '.claude/ACTORS.md');
+  const actorsPath = getCanonicalContextPath(target, 'ACTORS.md');
   const content = readText(actorsPath);
   if (!content.trim()) {
     return [];
@@ -972,6 +1361,234 @@ function getLooseArchiveCandidates(target) {
   return [...new Set(findings)].sort().slice(0, 25);
 }
 
+function getBridgeModeIssues(target, metadata) {
+  const findings = [];
+  const relationships = metadata?.repo_relationships;
+  if (!relationships) {
+    return findings;
+  }
+
+  const role = relationships.role || '';
+  const validRoles = new Set(['', 'solution-control', 'product', 'bridge']);
+  if (!validRoles.has(role)) {
+    findings.push(`repo_relationships.role has invalid value "${role}"`);
+  }
+
+  findings.push(...getSecretLikeMetadataPaths(relationships).map((item) => `repo_relationships contains possible secret/token at ${item}`));
+
+  const products = Array.isArray(relationships.products) ? relationships.products : [];
+  if (relationships.products !== undefined && !Array.isArray(relationships.products)) {
+    findings.push('repo_relationships.products must be an array');
+  }
+
+  const productIds = new Set();
+  for (const [index, product] of products.entries()) {
+    const prefix = `repo_relationships.products[${index}]`;
+    if (!product?.id) {
+      findings.push(`${prefix}.id is required`);
+    } else {
+      productIds.add(product.id);
+    }
+    if (!product?.name) {
+      findings.push(`${prefix}.name is required`);
+    }
+    if (!product?.remote && !product?.local_path) {
+      findings.push(`${prefix} must include remote or local_path`);
+    }
+    if (!product?.issue_tracker_repo) {
+      findings.push(`${prefix}.issue_tracker_repo is required`);
+    }
+  }
+
+  const bridges = Array.isArray(relationships.bridges) ? relationships.bridges : [];
+  if (relationships.bridges !== undefined && !Array.isArray(relationships.bridges)) {
+    findings.push('repo_relationships.bridges must be an array');
+  }
+
+  for (const [index, bridge] of bridges.entries()) {
+    const prefix = `repo_relationships.bridges[${index}]`;
+    if (!bridge?.id) findings.push(`${prefix}.id is required`);
+    if (!bridge?.product_id) {
+      findings.push(`${prefix}.product_id is required`);
+    } else if (productIds.size > 0 && !productIds.has(bridge.product_id)) {
+      findings.push(`${prefix}.product_id "${bridge.product_id}" is not registered in products[]`);
+    }
+    if (!bridge?.segment) findings.push(`${prefix}.segment is required`);
+    if (!Array.isArray(bridge?.workstreams) || bridge.workstreams.length === 0) findings.push(`${prefix}.workstreams must include at least one workstream`);
+    if (!bridge?.product_issue?.repo) findings.push(`${prefix}.product_issue.repo is required`);
+    if (!bridge?.product_issue?.number && !bridge?.product_issue?.url) findings.push(`${prefix}.product_issue.number or .url is required`);
+    if (!bridge?.product_issue?.visibility) findings.push(`${prefix}.product_issue.visibility is required`);
+    if (!bridge?.implementation?.repo_role) findings.push(`${prefix}.implementation.repo_role is required`);
+    if (!bridge?.implementation?.branch) findings.push(`${prefix}.implementation.branch is required`);
+    if (!bridge?.implementation?.product_subdir) findings.push(`${prefix}.implementation.product_subdir is required`);
+    if (!bridge?.promotion?.target_repo) findings.push(`${prefix}.promotion.target_repo is required`);
+    if (!bridge?.promotion?.target_branch && !bridge?.promotion?.target_pr) findings.push(`${prefix}.promotion.target_branch or .target_pr is required`);
+    if (!bridge?.promotion?.status) findings.push(`${prefix}.promotion.status is required`);
+    const exclusions = Array.isArray(bridge?.private_context_exclusions) ? bridge.private_context_exclusions : [];
+    if (exclusions.length === 0) findings.push(`${prefix}.private_context_exclusions is required`);
+    if (!exclusions.some((item) => /agent|local|private/i.test(item))) findings.push(`${prefix}.private_context_exclusions must include local agent-state/private-context paths`);
+    if (bridge?.scrub_gate?.required !== true) findings.push(`${prefix}.scrub_gate.required must be true`);
+    if (!bridge?.scrub_gate?.status) findings.push(`${prefix}.scrub_gate.status is required`);
+  }
+
+  if ((role === 'product' || role === 'bridge') && fs.existsSync(path.join(target, 'local-agent-state')) && !isGitignored(target, 'local-agent-state')) {
+    findings.push('product/bridge repo has local agent-state but it is not ignored or excluded');
+  }
+
+  return findings.sort();
+}
+
+function getMissionControlIssues(target, metadata) {
+  const findings = [];
+  const mission = metadata?.mission_control;
+  if (!mission) {
+    return findings;
+  }
+
+  findings.push(...getSecretLikeMetadataPaths(mission).map((item) => `mission_control contains possible secret/token at ${item}`));
+
+  if (mission.enabled !== undefined && typeof mission.enabled !== 'boolean') {
+    findings.push('mission_control.enabled must be true or false');
+  }
+
+  const arrayFields = ['product_repos', 'accepted_segments', 'proposed_appraisals', 'allocations', 'shared_terms'];
+  for (const field of arrayFields) {
+    if (mission[field] !== undefined && !Array.isArray(mission[field])) {
+      findings.push(`mission_control.${field} must be an array`);
+    }
+  }
+
+  const enabled = mission.enabled === true;
+  if (enabled) {
+    if (!mission.session_name) {
+      findings.push('mission_control.session_name is required when enabled');
+    }
+    if (!mission.controller?.agent && !mission.controller?.thread) {
+      findings.push('mission_control.controller.agent or .thread is required when enabled');
+    }
+    if (!mission.handoff?.status) {
+      findings.push('mission_control.handoff.status is required when enabled');
+    }
+    if (!mission.handoff?.updated_at) {
+      findings.push('mission_control.handoff.updated_at is required when enabled');
+    }
+
+    const relationships = metadata?.repo_relationships;
+    const bridgeOrProductCount = countArray(relationships?.products) + countArray(relationships?.bridges);
+    if (bridgeOrProductCount > 0 && countArray(mission.product_repos) === 0) {
+      findings.push('mission_control.product_repos must record active product repos when repo_relationships has products or bridges');
+    }
+  }
+
+  for (const [index, productRepo] of asArray(mission.product_repos).entries()) {
+    const prefix = `mission_control.product_repos[${index}]`;
+    if (!productRepo?.id) findings.push(`${prefix}.id is required`);
+    if (!productRepo?.repo) findings.push(`${prefix}.repo is required`);
+    if (!productRepo?.visibility) findings.push(`${prefix}.visibility is required`);
+  }
+
+  for (const [index, segment] of asArray(mission.accepted_segments).entries()) {
+    const prefix = `mission_control.accepted_segments[${index}]`;
+    if (!segment?.id) findings.push(`${prefix}.id is required`);
+    if (!segment?.name) findings.push(`${prefix}.name is required`);
+    if (!segment?.status) findings.push(`${prefix}.status is required`);
+    const routingUnit = segment?.routing_unit || segment?.workstream;
+    if (!routingUnit?.number && segment?.routing_unit_not_applicable !== true) findings.push(`${prefix}.routing_unit.number is required when applicable`);
+    if (!routingUnit?.name && segment?.routing_unit_not_applicable !== true) findings.push(`${prefix}.routing_unit.name is required when applicable`);
+    if (!segment?.owner) findings.push(`${prefix}.owner is required`);
+    if (segment?.dependencies !== undefined && !Array.isArray(segment.dependencies)) findings.push(`${prefix}.dependencies must be an array`);
+    if (segment?.non_ownership !== undefined && !Array.isArray(segment.non_ownership)) findings.push(`${prefix}.non_ownership must be an array`);
+    if (!segment?.product_issue && segment?.source_of_truth_issue_not_applicable !== true) findings.push(`${prefix}.product_issue is required or set source_of_truth_issue_not_applicable`);
+    if (segment?.product_issue && !segment.product_issue.repo) findings.push(`${prefix}.product_issue.repo is required when product_issue is present`);
+    if (segment?.product_issue && !segment.product_issue.number && !segment.product_issue.url) findings.push(`${prefix}.product_issue.number or .url is required when product_issue is present`);
+  }
+
+  for (const [index, appraisal] of asArray(mission.proposed_appraisals).entries()) {
+    const prefix = `mission_control.proposed_appraisals[${index}]`;
+    if (!appraisal?.id) findings.push(`${prefix}.id is required`);
+    if (!appraisal?.agent) findings.push(`${prefix}.agent is required`);
+    if (!appraisal?.segment) findings.push(`${prefix}.segment is required`);
+    if (!appraisal?.status) findings.push(`${prefix}.status is required`);
+  }
+
+  const validRepoRoles = new Set(['solution-control', 'product', 'bridge']);
+  for (const [index, allocation] of asArray(mission.allocations).entries()) {
+    const prefix = `mission_control.allocations[${index}]`;
+    if (!allocation?.segment_id) findings.push(`${prefix}.segment_id is required`);
+    if (!allocation?.repo_role) {
+      findings.push(`${prefix}.repo_role is required`);
+    } else if (!validRepoRoles.has(allocation.repo_role)) {
+      findings.push(`${prefix}.repo_role has invalid value "${allocation.repo_role}"`);
+    }
+    if (!allocation?.branch && !allocation?.worktree) findings.push(`${prefix}.branch or .worktree is required`);
+    if (allocation?.product_issue && !allocation.product_issue.repo) findings.push(`${prefix}.product_issue.repo is required when product_issue is present`);
+    if (allocation?.product_issue && !allocation.product_issue.number && !allocation.product_issue.url) findings.push(`${prefix}.product_issue.number or .url is required when product_issue is present`);
+    if (!allocation?.promotion?.status) findings.push(`${prefix}.promotion.status is required`);
+    if (!allocation?.verification_status) findings.push(`${prefix}.verification_status is required`);
+    if (!allocation?.allowed_actions || typeof allocation.allowed_actions !== 'object') findings.push(`${prefix}.allowed_actions is required`);
+
+    const exclusions = Array.isArray(allocation?.private_context_exclusions) ? allocation.private_context_exclusions : [];
+    if (exclusions.length === 0) findings.push(`${prefix}.private_context_exclusions is required`);
+    if ((allocation?.repo_role === 'product' || allocation?.repo_role === 'bridge') && !exclusions.some((item) => /agent|local|private/i.test(item))) {
+      findings.push(`${prefix}.private_context_exclusions must include local agent-state/private-context paths for product or bridge work`);
+    }
+  }
+
+  return findings.sort();
+}
+
+function getUnresolvedMissionControlAppraisals(mission) {
+  const completed = new Set(['accepted', 'rejected', 'merged', 'split', 'parked']);
+  return asArray(mission?.proposed_appraisals).filter((appraisal) => !completed.has(String(appraisal?.status || '').toLowerCase()));
+}
+
+function getMissionControlSourceOfTruthIssueGaps(mission) {
+  return asArray(mission?.accepted_segments).filter((segment) => !segment?.product_issue && segment?.source_of_truth_issue_not_applicable !== true);
+}
+
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function countArray(value) {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function getSecretLikeMetadataPaths(value, currentPath = '') {
+  const findings = [];
+  if (value === null || value === undefined) return findings;
+
+  if (typeof value === 'string') {
+    if (/(ghp_|github_pat_|glpat-|xox[baprs]-|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35})/.test(value) || /https?:\/\/[^/\s]+:[^@\s]+@/.test(value)) {
+      findings.push(currentPath || '<root>');
+    }
+    return findings;
+  }
+
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) {
+      findings.push(...getSecretLikeMetadataPaths(item, `${currentPath}[${index}]`));
+    }
+    return findings;
+  }
+
+  if (typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      findings.push(...getSecretLikeMetadataPaths(item, currentPath ? `${currentPath}.${key}` : key));
+    }
+  }
+
+  return findings;
+}
+
+function isGitignored(target, relativePath) {
+  const gitignorePath = path.join(target, '.gitignore');
+  if (!fs.existsSync(gitignorePath)) return false;
+  const content = readText(gitignorePath);
+  const escaped = relativePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^\\s*/?${escaped}/?\\s*$`, 'm').test(content);
+}
+
 function getFirstTableHeader(content) {
   for (const line of content.split(/\r?\n/)) {
     if (!line.trim().startsWith('|')) {
@@ -1017,7 +1634,7 @@ function isLooseArchiveCandidateName(name) {
 }
 
 function getRegisteredActorTerms(target) {
-  const actorsPath = path.join(target, '.claude/ACTORS.md');
+  const actorsPath = getCanonicalContextPath(target, 'ACTORS.md');
   const content = readText(actorsPath);
   const terms = new Set();
 
@@ -1046,9 +1663,17 @@ function getRegisteredActorTerms(target) {
   return terms;
 }
 
+function getCanonicalContextPath(target, fileName) {
+  const currentPath = path.join(target, '.sos/context', fileName);
+  if (fs.existsSync(currentPath)) {
+    return currentPath;
+  }
+  return path.join(target, '.claude', fileName);
+}
+
 function getSemanticScanFiles(target) {
   const files = [];
-  for (const relativeDir of ['vault/wiki', '.claude']) {
+  for (const relativeDir of ['vault/wiki', '.sos/context', '.claude']) {
     const dirPath = path.join(target, relativeDir);
     if (!fs.existsSync(dirPath)) {
       continue;
@@ -1058,6 +1683,8 @@ function getSemanticScanFiles(target) {
       const relativePath = toPosix(path.relative(target, filePath));
       return (
         filePath.endsWith('.md') &&
+        !relativePath.startsWith('.sos/system/') &&
+        !relativePath.startsWith('.sos/frameworks/') &&
         !relativePath.startsWith('.claude/sos/') &&
         !relativePath.startsWith('.claude/commands/') &&
         relativePath !== '.claude/ACTORS.md'
@@ -1116,19 +1743,27 @@ function getMetadataFiles(target) {
   const direct = [
     'AGENTS.md',
     'CLAUDE.md',
+    '.sos/README.md',
+    '.sos/context/PM.md',
+    '.sos/context/STONE.md',
+    '.sos/context/ACTORS.md',
+    '.sos/context/TOOLS.md',
+    '.sos/context/WORKFLOW.md',
+    '.sos/templates/adr.md',
+    '.sos/frameworks/agentic-sdlc/README.md',
     '.claude/PM.md',
     '.claude/STONE.md',
     '.claude/ACTORS.md',
     '.claude/TOOLS.md',
     '.claude/WORKFLOW.md',
     '.claude/skills/sos/SKILL.md',
-    'vault/triage/README.md',
-    'vault/triage/_manifest.md',
-    'vault/wiki/_manifest.md',
-    'vault/archive/README.md',
-    'vault/archive/_manifest.md',
-    'vault/outbox/README.md',
-    'vault/outbox/_manifest.md'
+    'docs/projecting/README.md',
+    'docs/projecting/plan.md',
+    'docs/projecting/phases.md',
+    'docs/projecting/workstreams.md',
+    'docs/projecting/status.md',
+    'docs/projecting/risks.md',
+    'specs/README.md'
   ];
 
   for (const relativePath of direct) {
@@ -1138,7 +1773,7 @@ function getMetadataFiles(target) {
     }
   }
 
-  for (const relativeDir of ['docs/design', 'vault/wiki', 'templates/core', '.claude/sos', '.claude/commands/sos']) {
+  for (const relativeDir of ['docs/design', 'docs/projecting', 'vault/wiki', 'templates/core', '.sos', '.claude/sos', '.claude/commands/sos']) {
     const dirPath = path.join(target, relativeDir);
     if (fs.existsSync(dirPath)) {
       files.push(...listFiles(dirPath).filter((filePath) => filePath.endsWith('.md')));

@@ -144,6 +144,21 @@ function Get-RunningHelperVersion {
     return '0.0.0'
 }
 
+$earlyMetadataPath = Join-Path $targetFullPath '.sos\sos.json'
+if (!(Test-Path -LiteralPath $earlyMetadataPath)) {
+    $earlyMetadataPath = Join-Path $targetFullPath '.claude\sos\sos.json'
+}
+$earlyMetadata = $null
+if (Test-Path -LiteralPath $earlyMetadataPath) {
+    try {
+        $earlyMetadata = Get-Content -Raw -LiteralPath $earlyMetadataPath | ConvertFrom-Json
+    }
+    catch {
+        $earlyMetadata = $null
+    }
+}
+$earlyNodeKind = Get-PropertyValue (Get-PropertyValue $earlyMetadata 'node' $null) 'kind' 'project'
+
 $requiredFiles = @(
     'CLAUDE.md',
     'AGENTS.md',
@@ -182,47 +197,61 @@ $requiredFiles = @(
     '.claude\sos\scripts\sos-audit.ps1',
     '.claude\sos\scripts\sos-migrate-assess.ps1',
     '.claude\sos\export\SOS-BUILDER.md',
-    '.claude\sos\export\SOS-INSTALL.md',
-    'vault\triage\_manifest.md',
-    'vault\wiki\_manifest.md',
-    'vault\archive\_manifest.md',
-    'vault\outbox\_manifest.md'
+    '.claude\sos\export\SOS-INSTALL.md'
 )
 
 $requiredDirs = @(
-    'vault\triage',
-    'vault\wiki',
-    'vault\archive',
-    'vault\outbox',
     '.claude\sos',
     '.claude\sos\scripts',
     '.claude\sos\export',
     '.claude\commands\sos'
 )
 
+if ($earlyNodeKind -ne 'solution') {
+    $requiredFiles += @(
+        'docs\projecting\README.md',
+        'docs\projecting\plan.md',
+        'docs\projecting\phases.md',
+        'docs\projecting\workstreams.md',
+        'docs\projecting\status.md',
+        'docs\projecting\risks.md',
+        'specs\README.md',
+        '.sos\frameworks\bridge-mode\README.md',
+        '.sos\frameworks\mission-control\README.md'
+    )
+    $requiredDirs += @(
+        'docs\projecting',
+        'specs',
+        '.sos\frameworks\bridge-mode',
+        '.sos\frameworks\mission-control'
+    )
+}
+
 $missingFiles = @($requiredFiles | Where-Object { !(Test-RelativePath $_) })
 $missingDirs = @($requiredDirs | Where-Object { !(Test-RelativePath $_) })
 
 $pmRequiredReferences = @(
-    '.claude\STONE.md',
-    '.claude\ACTORS.md',
-    '.claude\TOOLS.md',
-    '.claude\WORKFLOW.md',
-    '.claude\sos',
-    '.claude\skills\sos',
-    '.claude\commands\sos',
-    'vault\triage',
-    'vault\wiki',
-    'vault\archive',
-    'vault\outbox'
+    '.sos\context\STONE.md',
+    '.sos\context\ACTORS.md',
+    '.sos\context\TOOLS.md',
+    '.sos\context\WORKFLOW.md',
+    '.claude\sos'
 )
 
-$adapterRequiredReferences = @{
-    'CLAUDE.md' = @('.claude\PM.md')
-    'AGENTS.md' = @('.claude\PM.md', '.claude\sos\COMMANDS.md')
+if ($earlyNodeKind -ne 'solution') {
+    $pmRequiredReferences += @(
+        'docs\projecting',
+        'specs'
+    )
 }
 
-$pmContent = Get-TextContent (Join-Path $targetFullPath '.claude\PM.md')
+$adapterRequiredReferences = @{
+    'CLAUDE.md' = @('.sos\context\PM.md')
+    'AGENTS.md' = @('.sos\context\PM.md', '.claude\sos\COMMANDS.md')
+}
+
+$canonicalPmPath = if (Test-RelativePath '.sos\context\PM.md') { '.sos\context\PM.md' } else { '.claude\PM.md' }
+$pmContent = Get-TextContent (Join-Path $targetFullPath $canonicalPmPath)
 $missingPmReferences = @(
     $pmRequiredReferences |
         Where-Object { !(Test-ContentReference $pmContent $_) }
@@ -245,19 +274,22 @@ $unreachableSurfacePaths = New-Object System.Collections.Generic.List[string]
 foreach ($adapterPath in $adapterRequiredReferences.Keys) {
     $adapterContent = Get-TextContent (Join-Path $targetFullPath $adapterPath)
 
-    if (!(Test-ContentReference $adapterContent '.claude\PM.md')) {
-        $unreachableSurfacePaths.Add("$adapterPath -> .claude\PM.md")
+    if (!(Test-ContentReference $adapterContent $canonicalPmPath)) {
+        $unreachableSurfacePaths.Add("$adapterPath -> $canonicalPmPath")
         continue
     }
 
     foreach ($missingPmReference in $missingPmReferences) {
-        $unreachableSurfacePaths.Add("$adapterPath -> .claude\PM.md -> $missingPmReference")
+        $unreachableSurfacePaths.Add("$adapterPath -> $canonicalPmPath -> $missingPmReference")
     }
 }
 
 $uniqueUnreachableSurfacePaths = @($unreachableSurfacePaths | Sort-Object -Unique)
 
-$sosJsonPath = Join-Path $targetFullPath '.claude\sos\sos.json'
+$sosJsonPath = Join-Path $targetFullPath '.sos\sos.json'
+if (!(Test-Path -LiteralPath $sosJsonPath)) {
+    $sosJsonPath = Join-Path $targetFullPath '.claude\sos\sos.json'
+}
 $metadata = $null
 $metadataError = ''
 
@@ -281,7 +313,22 @@ $remoteRepositoryUrl = ''
 $remoteManifestUrl = ''
 $remoteDefaultBranch = ''
 $runningHelperVersion = Get-RunningHelperVersion
-$projectVersionRelation = if (Test-RelativePath '.claude\sos\sos.json') { 'project-version-missing' } else { 'not-installed' }
+$missionControl = Get-PropertyValue $earlyMetadata 'mission_control' $null
+$missionControlProposedAppraisals = @(Get-PropertyValue $missionControl 'proposed_appraisals' @())
+$missionControlResolvedAppraisalStatuses = @('accepted', 'rejected', 'merged', 'split', 'parked')
+$missionControlUnresolvedAppraisals = @(
+    $missionControlProposedAppraisals |
+        Where-Object { $missionControlResolvedAppraisalStatuses -notcontains ((Get-PropertyValue $_ 'status' '').ToString().ToLowerInvariant()) }
+)
+$missionControlSourceOfTruthIssueGaps = @(
+    @(Get-PropertyValue $missionControl 'accepted_segments' @()) |
+        Where-Object {
+            $productIssue = Get-PropertyValue $_ 'product_issue' $null
+            $notApplicable = (Get-PropertyValue $_ 'source_of_truth_issue_not_applicable' $false) -eq $true
+            $null -eq $productIssue -and !$notApplicable
+        }
+)
+$projectVersionRelation = if ((Test-RelativePath '.sos\sos.json') -or (Test-RelativePath '.claude\sos\sos.json')) { 'project-version-missing' } else { 'not-installed' }
 $versionWarnings = New-Object System.Collections.Generic.List[string]
 
 if ($null -ne $metadata) {
@@ -319,7 +366,7 @@ if ($null -ne $metadata) {
 }
 elseif (![string]::IsNullOrWhiteSpace($metadataError)) {
     $projectVersionRelation = 'metadata-unreadable'
-    $versionWarnings.Add('project has .claude/sos/sos.json but it could not be read; write commands must not run')
+    $versionWarnings.Add('project has SOS metadata but it could not be read; write commands must not run')
 }
 
 $status = if (
@@ -356,12 +403,19 @@ else {
     RemoteDefaultBranch = $remoteDefaultBranch
     TriageItemCount = Count-NodeFiles 'vault\triage'
     WikiNoteCount = Count-NodeFiles 'vault\wiki'
+    ProjectingDocCount = Count-NodeFiles 'docs\projecting'
     OutboxItemCount = Count-NodeFiles 'vault\outbox'
     MissingFileCount = $missingFiles.Count
     MissingDirCount = $missingDirs.Count
     MissingPmReferenceCount = $missingPmReferences.Count
     MissingAdapterDelegationCount = $missingAdapterDelegation.Count
     UnreachableSurfacePathCount = $uniqueUnreachableSurfacePaths.Count
+    MissionControlEnabled = (Get-PropertyValue $missionControl 'enabled' $false) -eq $true
+    MissionControlAcceptedSegmentCount = @(Get-PropertyValue $missionControl 'accepted_segments' @()).Count
+    MissionControlProposedAppraisalCount = $missionControlProposedAppraisals.Count
+    MissionControlUnresolvedAppraisalCount = $missionControlUnresolvedAppraisals.Count
+    MissionControlAllocationCount = @(Get-PropertyValue $missionControl 'allocations' @()).Count
+    MissionControlSourceOfTruthIssueGapCount = $missionControlSourceOfTruthIssueGaps.Count
     MetadataError = $metadataError
 }
 
