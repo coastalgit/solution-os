@@ -1,141 +1,100 @@
----
-sos-file: framework-bridge-mode-readme
-sos-version: 0.2.0
-sos-schema: 1
-sos-origin: packaged
-sos-managed: true
-type: framework
-scope: node
-status: active
-tags:
-  - bridge-mode
-  - subproject
----
+# SolutionOS
 
-# Bridge Mode
+SolutionOS (`sos`) is a small project setup and audit tool for AI-assisted work.
 
-Bridge mode supports a private solution/control repo plus one or more shareable product repos.
+It gives a repo a predictable operating layer so humans and agents can find the same context, use the same workflow rules, and resume work without depending on chat history.
 
-Use it when product code is temporarily worked on inside a private solution repo, while product issues, future branches, and eventual PRs belong to the product repo.
+## Quick Start
 
-For multi-agent, multi-branch, multi-worktree, or multi-product bridge work, use Mission Control as the coordinating session. Mission Control approves product issue boundaries, allocates branches/worktrees, records accepted segments, and decides when a clean bridge diff is ready to promote.
+From the project you want to set up:
 
-## Agent Reporting Rule
-
-Agents must state:
-
-- solution repo or product repo;
-- segment/topic;
-- routing unit/workstream number and name where applicable;
-- in-scope product files or docs;
-- temporary bridge work or product-repo work;
-- what is blocked or needs a Mission Control/human decision.
-
-When Mission Control is active, specialist agents must not create product issues, branches, worktrees, PRs, commits, planning docs, or implementation files unless the accepted segment/allocation explicitly allows it.
-
-## Boundaries
-
-- Private evidence, stakeholder context, and raw legacy material stay in the solution/control repo.
-- Product repos stay lightweight and shareable.
-- Accepted implementation-ready briefs may be promoted into product `docs/projecting/` or `specs/`.
-- Local agent state such as `local-agent-state/` is solution-local/private context. Agents must not inspect it unless the user explicitly asks for that work in the solution/control repo. Product repos must ignore or exclude `local-agent-state/` or equivalent local agent-state paths.
-- Do not store PATs, tokens, credentials, or secret-bearing remote URLs in SOS metadata.
-
-## Metadata Shape
-
-Bridge mode uses `repo_relationships` in `.sos/sos.json`.
-
-```json
-{
-  "repo_relationships": {
-    "role": "solution-control",
-    "solution_repo": {
-      "name": "private-solution",
-      "remote": "https://github.com/org/private-solution.git",
-      "local_path": "C:/path/private-solution",
-      "visibility": "private"
-    },
-    "products": [
-      {
-        "id": "product-app",
-        "name": "Product App",
-        "remote": "https://github.com/org/product-app.git",
-        "local_path": "C:/path/product-app",
-        "visibility": "work-product",
-        "product_subdir": "app/",
-        "issue_tracker_repo": "org/product-app"
-      }
-    ],
-    "bridges": [
-      {
-        "id": "issue-12-reporting-beta",
-        "product_id": "product-app",
-        "segment": "customer reporting beta",
-        "workstreams": [
-          { "number": "WS1", "name": "Reporting" }
-        ],
-        "product_issue": {
-          "repo": "org/product-app",
-          "number": 12,
-          "url": "",
-          "visibility": "work-product"
-        },
-        "implementation": {
-          "repo_role": "solution-control",
-          "repo": "org/private-solution",
-          "branch": "codex/issue-12-ws1-reporting-beta",
-          "product_subdir": "app/"
-        },
-        "promotion": {
-          "target_repo": "org/product-app",
-          "target_branch": "",
-          "target_pr": "",
-          "status": "pending"
-        },
-        "private_context_exclusions": [
-          "local-agent-state/",
-          "vault/",
-          "TTRND/",
-          "trunk/"
-        ],
-        "scrub_gate": {
-          "required": true,
-          "status": "pending",
-          "checked_by": "",
-          "checked_at": ""
-        }
-      }
-    ]
-  }
-}
+```powershell
+npx --yes --package github:coastalgit/solution-os#main sos install --dry-run
 ```
 
-## Manual Bridge Workflow
+If the preview looks right:
 
-Use this checklist before calling bridge work complete:
+```powershell
+npx --yes --package github:coastalgit/solution-os#main sos install --yes
+npx --yes --package github:coastalgit/solution-os#main sos audit
+```
 
-1. If Mission Control is active, submit an appraisal and wait for segment approval.
-2. Create or confirm the product repo issue under the approved issue boundary.
-3. Decide whether implementation happens on a temporary solution branch/worktree or directly on a product branch/worktree.
-4. Record the bridge in `repo_relationships.bridges[]`.
-5. Record the segment/allocation in `mission_control.accepted_segments[]` and `mission_control.allocations[]` when Mission Control is active.
-6. Verify current repo, branch, and remote before editing or pushing.
-7. Implement only the in-scope product files/docs.
-8. Verify private evidence did not leak into product files, specs, docs, commits, or generated output.
-9. Confirm `local-agent-state/` is ignored/excluded in product repos and do not inspect `local-agent-state/` during product work.
-10. Promote or migrate clean diffs to the product repo branch/PR.
-11. Link product issue, implementation branch, promotion branch, and PR.
-12. Update bridge `promotion.status`, `scrub_gate.status`, and Mission Control handoff/verification state.
+Use the pinned release when you want repeatability:
 
-## Private-Context Scrub Gate
+```powershell
+npx --yes --package github:coastalgit/solution-os#v0.2.0 sos audit
+```
 
-Before a product PR, check:
+## Updating An Existing SOS Project
 
-- no `local-agent-state/` content or references;
-- no private solution repo paths;
-- no raw stakeholder/evidence material;
-- no PATs, secrets, credentials, or machine-local auth material;
-- no legacy source folders that are solution-only;
-- no accidental references to private branches beyond accepted implementation notes.
+Keep it boring:
 
-If the scrub gate is not complete, the bridge is not ready for product PR.
+```powershell
+cd C:\path\to\project
+npx --yes --package github:coastalgit/solution-os#main sos status
+npx --yes --package github:coastalgit/solution-os#main sos audit
+npx --yes --package github:coastalgit/solution-os#main sos install --dry-run
+```
+
+Then run `install --yes` only if you are happy with the missing files it plans to create.
+
+`sos install` does not overwrite existing files. Older SOS projects are upgrade candidates, not targets for blind replacement.
+
+## What SOS Adds
+
+For normal project repos, SOS installs a lightweight structure:
+
+```text
+.sos/              project operating context and framework notes
+.claude/           Claude-compatible adapter files and command routing
+docs/projecting/   stable project plan and progress docs
+specs/             scoped work specs and plans
+CLAUDE.md          Claude entry point
+AGENTS.md          Codex/agent entry point
+```
+
+`vault/` is not installed by default in ordinary project repos. Use it only when a project explicitly needs a durable knowledge lifecycle.
+
+## Everyday Commands
+
+```text
+sos install   Add missing SOS baseline files, after preview/approval
+sos audit     Check whether the SOS setup is healthy
+sos status    Show installed version and node state
+sos migrate   Detect older memory/KB folders before migration
+sos version   Print the tool version
+```
+
+All commands accept `--target <path>` if you want to inspect another directory.
+
+## Current Release
+
+Current release: `v0.2.0`
+
+Highlights:
+
+- lightweight `.sos/` project core
+- `docs/projecting/` and `specs/` project defaults
+- PIVR workflow language
+- bridge mode for solution repo / product repo work
+- Mission Control for multi-agent, multi-branch, multi-worktree coordination
+- local agent state excluded from public/product repos
+
+## Repository Layout
+
+This repository is both:
+
+- the SolutionOS source/distribution repo
+- an SOS node for developing SolutionOS itself
+
+Important product files:
+
+```text
+bin/sos.js          CLI entry point
+templates/core/     files installed into target projects
+manifest.json       release metadata
+docs/design/        design ledger, requirements, decisions
+scripts/            helper scripts and compatibility checks
+```
+
+When applying SOS to another repo, use the CLI. Do not copy this repo root by hand.
