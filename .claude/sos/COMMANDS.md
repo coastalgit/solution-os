@@ -83,6 +83,14 @@ No separate upgrade command is required for v0.1.
 
 `/sos:init`, `/sos:summary`, and `/sos:audit` may detect remote template/version drift and suggest updates.
 
+CLI bootstrap/update commands are used only when the local SOS command surface itself needs to be installed or updated. For solution repos with registered product repos, use the solution-controlled product path:
+
+```powershell
+sos install --node-kind solution --products --dry-run
+```
+
+After review, run the same command with `--yes`. This applies the SOS baseline only to product entries registered in `.sos/sos.json` `repo_relationships.products[]`; it does not discover and rewrite arbitrary child folders.
+
 Version drift must be described precisely:
 
 - missing-file install: create absent SOS-owned files only after approval

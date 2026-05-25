@@ -102,6 +102,56 @@ test('audit reports product local-agent-state directory unless ignored', () => {
   }
 });
 
+test('solution install records solution-control role', () => {
+  const fixture = makeFixture();
+  try {
+    runSos(['install', '--target', fixture.project, '--node-kind', 'solution', '--yes'], fixture);
+
+    const metadata = readJson(path.join(fixture.project, '.sos', 'sos.json'));
+    assert.equal(metadata.node.kind, 'solution');
+    assert.equal(metadata.repo_relationships.role, 'solution-control');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('solution audit reports registered product missing SOS and install --products applies it', () => {
+  const fixture = makeFixture();
+  try {
+    const solution = path.join(fixture.root, 'solution');
+    const product = path.join(solution, 'tm2');
+    fs.mkdirSync(path.join(product, '.git'), { recursive: true });
+
+    runSos(['install', '--target', solution, '--node-kind', 'solution', '--yes'], fixture);
+
+    const metadataPath = path.join(solution, '.sos', 'sos.json');
+    const metadata = readJson(metadataPath);
+    metadata.repo_relationships.products = [{
+      id: 'tm2',
+      name: 'TM2',
+      local_path: 'tm2',
+      issue_tracker_repo: 'org/tm2'
+    }];
+    fs.writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
+
+    const failedAudit = runSos(['audit', '--target', solution, '--json'], fixture, { allowFailure: true });
+    assert.notEqual(failedAudit.status, 0);
+    const failed = JSON.parse(failedAudit.stdout);
+    assert.equal(failed.ProductRepoCount, 1);
+    assert.equal(failed.ProductRepoMissingSosCount, 1);
+    assert.equal(failed.ProductRepoIssueCount, 1);
+
+    runSos(['install', '--target', solution, '--products', '--yes'], fixture);
+
+    assert.ok(fs.existsSync(path.join(product, '.sos', 'sos.json')));
+    const productMetadata = readJson(path.join(product, '.sos', 'sos.json'));
+    assert.equal(productMetadata.node.kind, 'project');
+    assert.equal(productMetadata.repo_relationships.role, 'product');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test('audit reports incomplete Mission Control sessions', () => {
   const fixture = makeFixture();
   try {

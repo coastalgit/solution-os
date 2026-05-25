@@ -29,6 +29,12 @@ npx --yes --package github:coastalgit/solution-os#main sos audit
 
 `sos install` creates missing SOS files. It does not overwrite existing files. Existing files are skipped and any real migration should be reviewed as a normal git diff.
 
+For a solution repo with registered product repos, preview registered product updates from the solution root:
+
+```powershell
+npx --yes --package github:coastalgit/solution-os#main sos install --node-kind solution --products --dry-run
+```
+
 ## What SOS Adds
 
 ```text

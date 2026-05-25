@@ -270,7 +270,10 @@ function parseOptions(argv) {
     force: false,
     dryRun: false,
     apply: false,
-    json: false
+    json: false,
+    includeProducts: false,
+    nodeKindProvided: false,
+    nodeNameProvided: false
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -280,14 +283,18 @@ function parseOptions(argv) {
       options.target = requireValue(argv, ++i, arg);
     } else if (arg === '--node-kind') {
       options.nodeKind = requireValue(argv, ++i, arg);
+      options.nodeKindProvided = true;
     } else if (arg === '--node-name') {
       options.nodeName = requireValue(argv, ++i, arg);
+      options.nodeNameProvided = true;
     } else if (arg === '--force') {
       options.force = true;
     } else if (arg === '--dry-run' || arg === '--preview') {
       options.dryRun = true;
     } else if (arg === '--yes' || arg === '--apply') {
       options.apply = true;
+    } else if (arg === '--products') {
+      options.includeProducts = true;
     } else if (arg === '--json') {
       options.json = true;
     } else {
@@ -301,6 +308,10 @@ function parseOptions(argv) {
 
   if (options.dryRun && options.apply) {
     throw new Error('--dry-run/--preview cannot be combined with --yes/--apply');
+  }
+
+  if (options.includeProducts && options.json) {
+    throw new Error('--products cannot be combined with --json');
   }
 
   options.target = path.resolve(options.target);
@@ -323,7 +334,7 @@ function printHelp() {
   console.log(`SolutionOS CLI
 
 Usage:
-  sos install [--target .] [--node-kind project] [--dry-run] [--yes]
+  sos install [--target .] [--node-kind project] [--dry-run] [--yes] [--products]
   sos audit [--target .] [--json]
   sos status [--target .] [--json]
   sos skills-list [--target .] [--json]
@@ -340,6 +351,14 @@ The SOS tool is installed from GitHub or globally. The installer ensures ~/.sos-
 
 async function installCommand(options) {
   options.approvedApply = options.apply;
+
+  const existingMetadata = readProjectMetadata(options.target);
+  if (!options.nodeKindProvided && existingMetadata?.node?.kind) {
+    options.nodeKind = existingMetadata.node.kind;
+  }
+  if (!options.nodeNameProvided && existingMetadata?.node?.name) {
+    options.nodeName = existingMetadata.node.name;
+  }
 
   if (!fs.existsSync(templateRoot)) {
     throw new Error(`template root not found: ${templateRoot}`);
@@ -415,15 +434,21 @@ async function installCommand(options) {
       printRootContextHints(rootHints, true);
       console.log('\nPreview only. Re-run without --dry-run and approve the prompt, or use --yes after reviewing the plan.');
     }
+    await installRegisteredProducts(options);
     return;
   }
 
   if (planned.length === 0) {
     const postInstall = await runPostInstallHooks(options);
+    const metadataUpdated = updateProjectMetadata(options, []);
     if (!options.json) {
       console.log('\nNo missing SOS baseline files detected. No files were changed.');
+      if (metadataUpdated) {
+        console.log('SOS metadata updated.');
+      }
       printPostInstallSummary(postInstall);
     }
+    await installRegisteredProducts(options);
     return;
   }
 
@@ -448,18 +473,7 @@ async function installCommand(options) {
     created.push(relativePath);
   }
 
-  const sosJsonRelative = '.sos/sos.json';
-  const sosJsonPath = path.join(options.target, ...sosJsonRelative.split('/'));
-  let metadataUpdated = false;
-
-  if (fs.existsSync(sosJsonPath) && created.includes(sosJsonRelative)) {
-    const metadata = JSON.parse(fs.readFileSync(sosJsonPath, 'utf8'));
-    metadata.node = metadata.node || {};
-    metadata.node.name = options.nodeName;
-    metadata.node.kind = options.nodeKind;
-    fs.writeFileSync(sosJsonPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
-    metadataUpdated = true;
-  }
+  const metadataUpdated = updateProjectMetadata(options, created);
 
   const postInstall = await runPostInstallHooks(options);
 
@@ -486,6 +500,83 @@ async function installCommand(options) {
   if (!options.json) {
     printPostInstallSummary(postInstall);
   }
+  await installRegisteredProducts(options);
+}
+
+async function installRegisteredProducts(options) {
+  if (!options.includeProducts) {
+    return;
+  }
+
+  const metadata = readProjectMetadata(options.target);
+  if (!isSolutionLike(metadata)) {
+    throw new Error('--products can only be used from a solution-control SOS node');
+  }
+
+  const report = getProductRepoReport(options.target, metadata);
+  if (report.registered.length === 0) {
+    console.log('\nNo registered product repos found in .sos/sos.json repo_relationships.products[].');
+    printList('Nested repo candidates', report.candidates.map((candidate) => `${candidate.local_path} (register before applying product SOS)`), false);
+    return;
+  }
+
+  for (const product of report.registered) {
+    if (!product.localPath) {
+      console.log(`\nProduct ${product.label}: remote-only entry; no local_path to update.`);
+      continue;
+    }
+    if (!product.exists) {
+      console.log(`\nProduct ${product.label}: local path not found: ${product.localPath}`);
+      continue;
+    }
+
+    console.log(`\nProduct ${product.label}: applying SOS baseline at ${product.localPath}`);
+    await installCommand({
+      ...options,
+      target: product.absolutePath,
+      nodeKind: 'project',
+      nodeName: product.name || product.id || path.basename(product.absolutePath),
+      includeProducts: false,
+      nodeKindProvided: true,
+      nodeNameProvided: Boolean(product.name || product.id)
+    });
+  }
+}
+
+function updateProjectMetadata(options, created) {
+  const sosJsonRelative = '.sos/sos.json';
+  const sosJsonPath = path.join(options.target, ...sosJsonRelative.split('/'));
+  if (!fs.existsSync(sosJsonPath)) {
+    return false;
+  }
+
+  const metadata = JSON.parse(fs.readFileSync(sosJsonPath, 'utf8'));
+  const isNewMetadata = created.includes(sosJsonRelative);
+  let changed = false;
+
+  metadata.node = metadata.node || {};
+  if ((isNewMetadata || options.nodeNameProvided) && metadata.node.name !== options.nodeName) {
+    metadata.node.name = options.nodeName;
+    changed = true;
+  }
+  if ((isNewMetadata || options.nodeKindProvided) && metadata.node.kind !== options.nodeKind) {
+    metadata.node.kind = options.nodeKind;
+    changed = true;
+  }
+
+  if (isNewMetadata || options.nodeKindProvided) {
+    metadata.repo_relationships = metadata.repo_relationships || {};
+    const expectedRole = options.nodeKind === 'solution' ? 'solution-control' : options.nodeKind === 'project' ? 'product' : metadata.repo_relationships.role;
+    if (expectedRole && metadata.repo_relationships.role !== expectedRole) {
+      metadata.repo_relationships.role = expectedRole;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    fs.writeFileSync(sosJsonPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
+  }
+  return changed;
 }
 
 async function runPostInstallHooks(options) {
@@ -816,6 +907,7 @@ function auditCommand(options) {
   printList('Unindexed archive items', result.unindexedArchiveItems, options.json);
   printList('Loose archive candidates', result.looseArchiveCandidates, options.json);
   printList('Bridge mode issues', result.bridgeModeIssues, options.json);
+  printList('Product repo SOS state', result.productRepoFindings, options.json);
   printList('Mission Control issues', result.missionControlIssues, options.json);
 
   if (result.summary.Status !== 'healthy') {
@@ -860,6 +952,10 @@ function statusCommand(options) {
     UnindexedArchiveItemCount: audit.summary.UnindexedArchiveItemCount,
     LooseArchiveCandidateCount: audit.summary.LooseArchiveCandidateCount,
     BridgeModeIssueCount: audit.summary.BridgeModeIssueCount,
+    ProductRepoCount: audit.summary.ProductRepoCount,
+    ProductRepoMissingSosCount: audit.summary.ProductRepoMissingSosCount,
+    ProductRepoIssueCount: audit.summary.ProductRepoIssueCount,
+    ProductRepoCandidateCount: audit.summary.ProductRepoCandidateCount,
     MissionControlEnabled: Boolean(metadata?.mission_control?.enabled),
     MissionControlSessionName: metadata?.mission_control?.session_name || '',
     MissionControlAcceptedSegmentCount: Array.isArray(metadata?.mission_control?.accepted_segments) ? metadata.mission_control.accepted_segments.length : 0,
@@ -1020,6 +1116,7 @@ function auditTarget(targetPath) {
   const looseArchiveCandidates = getLooseArchiveCandidates(target);
   const metadata = readProjectMetadata(target);
   const bridgeModeIssues = getBridgeModeIssues(target, metadata);
+  const productRepoReport = getProductRepoReport(target, metadata);
   const missionControlIssues = getMissionControlIssues(target, metadata);
   const status = (
     missingFiles.length === 0 &&
@@ -1033,6 +1130,7 @@ function auditTarget(targetPath) {
     missingArchiveManifestColumns.length === 0 &&
     unindexedArchiveItems.length === 0 &&
     bridgeModeIssues.length === 0 &&
+    productRepoReport.issues.length === 0 &&
     missionControlIssues.length === 0 &&
     versionWarnings.length === 0
   ) ? 'healthy' : 'attention';
@@ -1061,6 +1159,10 @@ function auditTarget(targetPath) {
       UnindexedArchiveItemCount: unindexedArchiveItems.length,
       LooseArchiveCandidateCount: looseArchiveCandidates.length,
       BridgeModeIssueCount: bridgeModeIssues.length,
+      ProductRepoCount: productRepoReport.registered.length,
+      ProductRepoMissingSosCount: productRepoReport.missingSosCount,
+      ProductRepoIssueCount: productRepoReport.issues.length,
+      ProductRepoCandidateCount: productRepoReport.candidates.length,
       MissionControlEnabled: Boolean(metadata?.mission_control?.enabled),
       MissionControlAcceptedSegmentCount: Array.isArray(metadata?.mission_control?.accepted_segments) ? metadata.mission_control.accepted_segments.length : 0,
       MissionControlProposedAppraisalCount: Array.isArray(metadata?.mission_control?.proposed_appraisals) ? metadata.mission_control.proposed_appraisals.length : 0,
@@ -1083,6 +1185,7 @@ function auditTarget(targetPath) {
     unindexedArchiveItems,
     looseArchiveCandidates,
     bridgeModeIssues,
+    productRepoFindings: productRepoReport.findings,
     missionControlIssues
   };
 }
@@ -1436,6 +1539,106 @@ function getBridgeModeIssues(target, metadata) {
   }
 
   return findings.sort();
+}
+
+function getProductRepoReport(target, metadata) {
+  const registered = [];
+  const candidates = getNestedProductCandidates(target);
+  const findings = [];
+  const issues = [];
+
+  if (!isSolutionLike(metadata)) {
+    return {
+      registered,
+      candidates: [],
+      findings,
+      issues,
+      missingSosCount: 0
+    };
+  }
+
+  const products = Array.isArray(metadata?.repo_relationships?.products)
+    ? metadata.repo_relationships.products
+    : [];
+
+  for (const product of products) {
+    const localPath = typeof product?.local_path === 'string' ? product.local_path.trim() : '';
+    const absolutePath = localPath ? path.resolve(target, localPath) : '';
+    const existsOnDisk = Boolean(absolutePath && fs.existsSync(absolutePath));
+    const versionInfo = existsOnDisk ? getVersionInfo(absolutePath) : null;
+    const label = product?.id || product?.name || localPath || product?.remote || '<unnamed product>';
+
+    const record = {
+      id: product?.id || '',
+      name: product?.name || '',
+      label,
+      localPath,
+      absolutePath,
+      exists: existsOnDisk,
+      sosInstalled: Boolean(versionInfo?.SosInstalled),
+      version: versionInfo?.ProjectSosVersion || '',
+      relation: versionInfo?.ProjectVersionRelation || ''
+    };
+    registered.push(record);
+
+    if (!localPath) {
+      findings.push(`${label}: remote-only product; no local_path to audit or update`);
+      continue;
+    }
+
+    if (!existsOnDisk) {
+      const message = `${label}: local_path not found (${localPath})`;
+      findings.push(message);
+      issues.push(message);
+      continue;
+    }
+
+    if (!record.sosInstalled) {
+      const message = `${label}: SOS missing at ${localPath}; run sos install --target ${localPath} --node-kind project --dry-run, or from solution use sos install --products --dry-run`;
+      findings.push(message);
+      issues.push(message);
+      continue;
+    }
+
+    findings.push(`${label}: SOS ${record.version || 'unknown'} installed at ${localPath}`);
+  }
+
+  const registeredPaths = new Set(registered.map((product) => product.localPath).filter(Boolean).map((value) => toPosix(value).replace(/\/$/, '')));
+  for (const candidate of candidates) {
+    const normalized = toPosix(candidate.local_path).replace(/\/$/, '');
+    if (!registeredPaths.has(normalized)) {
+      findings.push(`${candidate.local_path}: nested git repo candidate not registered in repo_relationships.products[]`);
+    }
+  }
+
+  return {
+    registered,
+    candidates,
+    findings,
+    issues,
+    missingSosCount: registered.filter((product) => product.exists && !product.sosInstalled).length
+  };
+}
+
+function isSolutionLike(metadata) {
+  return metadata?.node?.kind === 'solution' || metadata?.repo_relationships?.role === 'solution-control';
+}
+
+function getNestedProductCandidates(target) {
+  if (!fs.existsSync(target)) {
+    return [];
+  }
+
+  const excluded = new Set(['.git', '.sos', '.claude', 'node_modules', 'templates', 'specs', 'docs', 'vault']);
+  return fs.readdirSync(target, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !excluded.has(entry.name))
+    .map((entry) => {
+      const localPath = entry.name;
+      const absolutePath = path.join(target, localPath);
+      return { local_path: localPath, absolute_path: absolutePath };
+    })
+    .filter((candidate) => fs.existsSync(path.join(candidate.absolute_path, '.git')))
+    .sort((a, b) => a.local_path.localeCompare(b.local_path));
 }
 
 function getMissionControlIssues(target, metadata) {
