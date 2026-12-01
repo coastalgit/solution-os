@@ -38,7 +38,7 @@ Do not treat this file as architecture or workflow policy.
 | Role | Aliases | Responsibility | Notes |
 |---|---|---|---|
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/ACTORS.md` as the canonical SOS context for this file.

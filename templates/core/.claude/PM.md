@@ -1,6 +1,6 @@
 ---
 sos-file: adapter-shim
-sos-version: 0.2.0
+sos-version: 0.2.1
 sos-schema: 1
 sos-origin: packaged
 sos-managed: true
@@ -13,7 +13,7 @@ target: .sos/context/PM.md
 
 # PM
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/PM.md` as the canonical project router.

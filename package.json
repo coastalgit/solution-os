@@ -1,6 +1,6 @@
 {
   "name": "@coastalgit/solution-os",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "SolutionOS CLI for installing and auditing AI-operable workspace memory.",
   "type": "module",
   "bin": {

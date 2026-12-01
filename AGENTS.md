@@ -38,7 +38,7 @@ The node knowledge base lives in `vault/`:
 - Follow `.claude/WORKFLOW.md` for lifecycle and human gates.
 - Do not use SOS system files as ordinary project context.
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/PM.md` as the canonical SOS context for this file.

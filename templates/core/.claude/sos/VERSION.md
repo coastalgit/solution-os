@@ -6,9 +6,9 @@ status: active
 
 # SOS Version
 
-Current SOS version: `0.2.0`
+Current SOS version: `0.2.1`
 
-Current template version: `0.2.0`
+Current template version: `0.2.1`
 
 Released: `2026-05-07`
 

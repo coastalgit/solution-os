@@ -77,7 +77,7 @@ This is the failure mode that produced the 0.1.16–0.1.17 install/audit experie
 - The vault exists in every SOS node.
 - `STONE` means carved in stone and should retain that concept.
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/STONE.md` as the canonical SOS context for this file.

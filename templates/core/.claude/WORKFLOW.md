@@ -1,6 +1,6 @@
 ---
 sos-file: adapter-shim
-sos-version: 0.2.0
+sos-version: 0.2.1
 sos-schema: 1
 sos-origin: packaged
 sos-managed: true
@@ -13,7 +13,7 @@ target: .sos/context/WORKFLOW.md
 
 # WORKFLOW
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 Read `.sos/context/WORKFLOW.md` as the canonical workflow and human-gates file for this SOS node.
 
 This shim exists for Claude-shaped discovery and compatibility. Do not duplicate durable project context here.

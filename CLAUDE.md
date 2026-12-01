@@ -49,7 +49,7 @@ For `/sos:*` work, use `.claude/sos/COMMANDS.md` as the command vocabulary and `
 
 Avoid surfacing private personal labels or sensitive context in filenames, headings, casual chat, generated docs, or screen-share-visible outputs unless the user explicitly asks.
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/PM.md` as the canonical SOS context for this file.

@@ -1,6 +1,6 @@
 ---
 sos-file: system-readme
-sos-version: 0.2.0
+sos-version: 0.2.1
 sos-schema: 1
 sos-origin: packaged
 sos-managed: true

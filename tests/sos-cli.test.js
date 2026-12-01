@@ -152,6 +152,41 @@ test('solution audit reports registered product missing SOS and install --produc
   }
 });
 
+test('solution audit treats legacy-only product SOS as missing current core', () => {
+  const fixture = makeFixture();
+  try {
+    const solution = path.join(fixture.root, 'solution');
+    const product = path.join(solution, 'tm2');
+    fs.mkdirSync(path.join(product, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(product, '.claude', 'sos'), { recursive: true });
+    fs.writeFileSync(path.join(product, '.claude', 'sos', 'sos.json'), `${JSON.stringify({
+      sos_version: '0.2.0',
+      template_version: '0.2.0'
+    }, null, 2)}\n`, 'utf8');
+
+    runSos(['install', '--target', solution, '--node-kind', 'solution', '--yes'], fixture);
+
+    const metadataPath = path.join(solution, '.sos', 'sos.json');
+    const metadata = readJson(metadataPath);
+    metadata.repo_relationships.products = [{
+      id: 'tm2',
+      name: 'TM2',
+      local_path: 'tm2',
+      issue_tracker_repo: 'org/tm2'
+    }];
+    fs.writeFileSync(metadataPath, `${JSON.stringify(metadata, null, 2)}\n`, 'utf8');
+
+    const failedAudit = runSos(['audit', '--target', solution, '--json'], fixture, { allowFailure: true });
+    assert.notEqual(failedAudit.status, 0);
+    const failed = JSON.parse(failedAudit.stdout);
+    assert.equal(failed.ProductRepoCount, 1);
+    assert.equal(failed.ProductRepoMissingSosCount, 1);
+    assert.equal(failed.ProductRepoIssueCount, 1);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
 test('audit reports incomplete Mission Control sessions', () => {
   const fixture = makeFixture();
   try {

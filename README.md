@@ -50,12 +50,12 @@ AGENTS.md          Codex/agent entry point
 
 ## Version
 
-Current release: `v0.2.0`
+Current release: `v0.2.1`
 
 Pinned release example:
 
 ```powershell
-npx --yes --package github:coastalgit/solution-os#v0.2.0 sos audit
+npx --yes --package github:coastalgit/solution-os#v0.2.1 sos audit
 ```
 
 ## Repository

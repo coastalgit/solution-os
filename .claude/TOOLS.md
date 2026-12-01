@@ -138,7 +138,7 @@ Record tools that have been evaluated and not adopted, or tools that were once a
 
 Record local tool issues here.
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/TOOLS.md` as the canonical SOS context for this file.

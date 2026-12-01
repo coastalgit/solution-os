@@ -72,7 +72,7 @@ Seed SolutionOS v0.1 from the source-backed discussion:
 
 See `docs/design/open-questions.md`.
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/PM.md` as the canonical SOS context for this file.

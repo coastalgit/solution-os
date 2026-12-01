@@ -128,7 +128,7 @@ At the end of substantial work:
 - archive processed source material where relevant
 - list open questions and next action
 
-<!-- SOS:BEGIN adapter-shim v0.2.0 -->
+<!-- SOS:BEGIN adapter-shim v0.2.1 -->
 This project uses SolutionOS.
 
 Read `.sos/context/WORKFLOW.md` as the canonical SOS context for this file.

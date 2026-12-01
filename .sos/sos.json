@@ -1,6 +1,6 @@
 {
-  "sos_version": "0.2.0",
-  "template_version": "0.2.0",
+  "sos_version": "0.2.1",
+  "template_version": "0.2.1",
   "schema_version": 2,
   "node": {
     "name": "solution-os",

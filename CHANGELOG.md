@@ -6,6 +6,15 @@ status: active
 
 # Changelog
 
+## 0.2.1 - 2026-05-26
+
+Added the solution-controlled registered-product install/audit flow.
+
+- `sos install --node-kind solution` now records the node as `solution-control`.
+- `sos audit` and `sos status` report registered product repo SOS state.
+- `sos install --products` applies only to product repos registered in `.sos/sos.json`.
+- Added tests for solution registration and registered product SOS install.
+
 ## 0.1.19 - 2026-05-05
 
 Added guided `/sos:spec` for creating draft feature spec packs from either a local idea or an existing GitHub issue.

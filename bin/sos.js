@@ -553,6 +553,16 @@ function updateProjectMetadata(options, created) {
   const metadata = JSON.parse(fs.readFileSync(sosJsonPath, 'utf8'));
   const isNewMetadata = created.includes(sosJsonRelative);
   let changed = false;
+  const currentVersion = getPackageVersion();
+
+  if (metadata.sos_version !== currentVersion) {
+    metadata.sos_version = currentVersion;
+    changed = true;
+  }
+  if (metadata.template_version !== currentVersion) {
+    metadata.template_version = currentVersion;
+    changed = true;
+  }
 
   metadata.node = metadata.node || {};
   if ((isNewMetadata || options.nodeNameProvided) && metadata.node.name !== options.nodeName) {
@@ -1566,6 +1576,8 @@ function getProductRepoReport(target, metadata) {
     const absolutePath = localPath ? path.resolve(target, localPath) : '';
     const existsOnDisk = Boolean(absolutePath && fs.existsSync(absolutePath));
     const versionInfo = existsOnDisk ? getVersionInfo(absolutePath) : null;
+    const currentCoreInstalled = Boolean(existsOnDisk && fs.existsSync(path.join(absolutePath, '.sos/sos.json')));
+    const legacyClaudeSosInstalled = Boolean(existsOnDisk && fs.existsSync(path.join(absolutePath, '.claude/sos/sos.json')));
     const label = product?.id || product?.name || localPath || product?.remote || '<unnamed product>';
 
     const record = {
@@ -1575,7 +1587,9 @@ function getProductRepoReport(target, metadata) {
       localPath,
       absolutePath,
       exists: existsOnDisk,
-      sosInstalled: Boolean(versionInfo?.SosInstalled),
+      sosInstalled: currentCoreInstalled,
+      currentCoreInstalled,
+      legacyClaudeSosInstalled,
       version: versionInfo?.ProjectSosVersion || '',
       relation: versionInfo?.ProjectVersionRelation || ''
     };
@@ -1593,8 +1607,9 @@ function getProductRepoReport(target, metadata) {
       continue;
     }
 
-    if (!record.sosInstalled) {
-      const message = `${label}: SOS missing at ${localPath}; run sos install --target ${localPath} --node-kind project --dry-run, or from solution use sos install --products --dry-run`;
+    if (!record.currentCoreInstalled) {
+      const state = legacyClaudeSosInstalled ? 'legacy Claude SOS surface exists, current .sos core is missing' : 'SOS missing';
+      const message = `${label}: ${state} at ${localPath}`;
       findings.push(message);
       issues.push(message);
       continue;
@@ -1616,7 +1631,7 @@ function getProductRepoReport(target, metadata) {
     candidates,
     findings,
     issues,
-    missingSosCount: registered.filter((product) => product.exists && !product.sosInstalled).length
+    missingSosCount: registered.filter((product) => product.exists && !product.currentCoreInstalled).length
   };
 }
 

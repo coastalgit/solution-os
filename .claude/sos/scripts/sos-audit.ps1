@@ -574,6 +574,121 @@ function Get-BridgeModeIssues {
     return @($findings | Sort-Object)
 }
 
+function Test-SolutionLike {
+    param([object]$Metadata)
+
+    $node = Get-PropertyValue $Metadata 'node' $null
+    $relationships = Get-PropertyValue $Metadata 'repo_relationships' $null
+    return (
+        (Get-PropertyValue $node 'kind' '') -eq 'solution' -or
+        (Get-PropertyValue $relationships 'role' '') -eq 'solution-control'
+    )
+}
+
+function Get-NestedProductCandidates {
+    $excluded = @('.git', '.sos', '.claude', 'node_modules', 'templates', 'specs', 'docs', 'vault')
+    if (!(Test-Path -LiteralPath $targetFullPath)) {
+        return @()
+    }
+
+    return @(
+        Get-ChildItem -LiteralPath $targetFullPath -Directory -Force |
+            Where-Object { $excluded -notcontains $_.Name } |
+            Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName '.git') } |
+            ForEach-Object { $_.Name } |
+            Sort-Object
+    )
+}
+
+function Get-ProductRepoReport {
+    param([object]$Metadata)
+
+    $registered = New-Object System.Collections.Generic.List[object]
+    $findings = New-Object System.Collections.Generic.List[string]
+    $issues = New-Object System.Collections.Generic.List[string]
+    $candidates = @(Get-NestedProductCandidates)
+
+    if (!(Test-SolutionLike $Metadata)) {
+        return [pscustomobject]@{
+            Registered = @()
+            Candidates = @()
+            Findings = @()
+            Issues = @()
+            MissingSosCount = 0
+        }
+    }
+
+    $relationships = Get-PropertyValue $Metadata 'repo_relationships' $null
+    $products = @(Get-PropertyValue $relationships 'products' @())
+
+    foreach ($product in $products) {
+        $localPath = [string](Get-PropertyValue $product 'local_path' '')
+        $label = [string](Get-PropertyValue $product 'id' '')
+        if ([string]::IsNullOrWhiteSpace($label)) { $label = [string](Get-PropertyValue $product 'name' '') }
+        if ([string]::IsNullOrWhiteSpace($label)) { $label = $localPath }
+        if ([string]::IsNullOrWhiteSpace($label)) { $label = '<unnamed product>' }
+
+        if ([string]::IsNullOrWhiteSpace($localPath)) {
+            $findings.Add("$label`: remote-only product; no local_path to audit or update")
+            continue
+        }
+
+        $absolutePath = [System.IO.Path]::GetFullPath((Join-Path $targetFullPath $localPath))
+        if (!(Test-Path -LiteralPath $absolutePath)) {
+            $message = "$label`: local_path not found ($localPath)"
+            $findings.Add($message)
+            $issues.Add($message)
+            continue
+        }
+
+        $currentMetadataPath = Join-Path $absolutePath '.sos\sos.json'
+        $legacyMetadataPath = Join-Path $absolutePath '.claude\sos\sos.json'
+        $hasCurrentCore = Test-Path -LiteralPath $currentMetadataPath
+        $hasLegacySurface = Test-Path -LiteralPath $legacyMetadataPath
+
+        $registered.Add([pscustomobject]@{
+            Label = $label
+            LocalPath = $localPath
+            CurrentCoreInstalled = $hasCurrentCore
+            LegacyClaudeSosInstalled = $hasLegacySurface
+        })
+
+        if (!$hasCurrentCore) {
+            $state = if ($hasLegacySurface) { 'legacy Claude SOS surface exists, current .sos core is missing' } else { 'SOS missing' }
+            $message = "$label`: $state at $localPath"
+            $findings.Add($message)
+            $issues.Add($message)
+            continue
+        }
+
+        $productMetadata = $null
+        try {
+            $productMetadata = Get-Content -Raw -LiteralPath $currentMetadataPath | ConvertFrom-Json
+        }
+        catch {
+            $productMetadata = $null
+        }
+        $version = [string](Get-PropertyValue $productMetadata 'sos_version' 'unknown')
+        $findings.Add("$label`: SOS $version installed at $localPath")
+    }
+
+    $registeredPaths = @($registered | ForEach-Object { $_.LocalPath.Replace('\', '/').TrimEnd('/') })
+    foreach ($candidate in $candidates) {
+        $normalized = $candidate.Replace('\', '/').TrimEnd('/')
+        if ($registeredPaths -notcontains $normalized) {
+            $findings.Add("$candidate`: nested git repo candidate not registered in repo_relationships.products[]")
+        }
+    }
+
+    return [pscustomobject]@{
+        Registered = @($registered.ToArray())
+        Candidates = @($candidates)
+        Findings = @($findings.ToArray())
+        Issues = @($issues.ToArray())
+        MissingSosCount = @($registered | Where-Object { $_.CurrentCoreInstalled -ne $true }).Count
+    }
+}
+
 function Get-UnresolvedMissionControlAppraisals {
     param([object]$Mission)
 
@@ -907,6 +1022,7 @@ $missingArchiveManifestColumns = @(Get-MissingArchiveManifestColumns)
 $unindexedArchiveItems = @(Get-UnindexedArchiveItems)
 $looseArchiveCandidates = @(Get-LooseArchiveCandidates)
 $bridgeModeIssues = @(Get-BridgeModeIssues $earlyMetadata)
+$productRepoReport = Get-ProductRepoReport $earlyMetadata
 $missionControlIssues = @(Get-MissionControlIssues $earlyMetadata)
 $missionControl = Get-PropertyValue $earlyMetadata 'mission_control' $null
 
@@ -964,6 +1080,7 @@ $status = if (
     $missingArchiveManifestColumns.Count -eq 0 -and
     $unindexedArchiveItems.Count -eq 0 -and
     $bridgeModeIssues.Count -eq 0 -and
+    $productRepoReport.Issues.Count -eq 0 -and
     $missionControlIssues.Count -eq 0 -and
     $versionWarnings.Count -eq 0
 ) {
@@ -995,6 +1112,10 @@ else {
     UnindexedArchiveItemCount = $unindexedArchiveItems.Count
     LooseArchiveCandidateCount = $looseArchiveCandidates.Count
     BridgeModeIssueCount = $bridgeModeIssues.Count
+    ProductRepoCount = $productRepoReport.Registered.Count
+    ProductRepoMissingSosCount = $productRepoReport.MissingSosCount
+    ProductRepoIssueCount = $productRepoReport.Issues.Count
+    ProductRepoCandidateCount = $productRepoReport.Candidates.Count
     MissionControlEnabled = (Get-PropertyValue $missionControl 'enabled' $false) -eq $true
     MissionControlAcceptedSegmentCount = @(Get-PropertyValue $missionControl 'accepted_segments' @()).Count
     MissionControlProposedAppraisalCount = @(Get-PropertyValue $missionControl 'proposed_appraisals' @()).Count
@@ -1072,6 +1193,11 @@ if ($looseArchiveCandidates.Count -gt 0) {
 if ($bridgeModeIssues.Count -gt 0) {
     "`nBridge mode issues:"
     $bridgeModeIssues | Sort-Object
+}
+
+if ($productRepoReport.Findings.Count -gt 0) {
+    "`nProduct repo SOS state:"
+    $productRepoReport.Findings | Sort-Object
 }
 
 if ($missionControlIssues.Count -gt 0) {
